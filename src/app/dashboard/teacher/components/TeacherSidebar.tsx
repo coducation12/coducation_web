@@ -137,7 +137,7 @@ export function TeacherSidebar() {
       <div className="p-4 border-t border-cyan-900/20 text-cyan-200 text-sm flex flex-col gap-4">
         <Link href="/dashboard/teacher/profile" className="flex items-center gap-3 hover:underline cursor-pointer">
           <User className="w-5 h-5" />
-          <span>{userName ? `${userName}강사` : '강사님'}</span>
+          <span>{userName || '강사님'}</span>
         </Link>
         <button
           onClick={handleLogout}

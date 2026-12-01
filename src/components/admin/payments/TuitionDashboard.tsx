@@ -57,30 +57,36 @@ export function TuitionDashboard({ currentUserId, currentUserRole, canManageAllP
     const [isExportModalOpen, setIsExportModalOpen] = useState(false);
     const [canExport, setCanExport] = useState(false);
 
-    const fetchData = async () => {
+    const fetchData = async (isCancelled?: () => boolean) => {
         try {
             setLoading(true);
             if (viewMode === 'monthly') {
                 const res = await getTuitionDashboardData(selectedMonth, currentUserId, currentUserRole);
-                if (res.success) {
+                if (!isCancelled?.() && res.success) {
                     setMonthlyData(res.data || []);
                 }
             } else {
                 const year = parseInt(selectedMonth.split('-')[0]);
                 const res = await getTuitionYearlySummary(year, currentUserId, currentUserRole);
-                if (res.success) {
+                if (!isCancelled?.() && res.success) {
                     setYearlyData(res.data || []);
                 }
             }
         } catch (error) {
             console.error("Fetch dashboard data error:", error);
         } finally {
-            setLoading(false);
+            if (!isCancelled?.()) {
+                setLoading(false);
+            }
         }
     };
 
     useEffect(() => {
-        fetchData();
+        let cancelled = false;
+        fetchData(() => cancelled);
+        return () => {
+            cancelled = true;
+        };
     }, [selectedMonth, viewMode, currentUserId, currentUserRole]);
 
     useEffect(() => {
@@ -108,12 +114,10 @@ export function TuitionDashboard({ currentUserId, currentUserRole, canManageAllP
     }, [currentUserId, currentUserRole, canManageAllPayments]);
 
     const handleMonthChange = (step: number) => {
-        const date = new Date(selectedMonth);
-        if (viewMode === 'monthly') {
-            date.setMonth(date.getMonth() + step);
-        } else {
-            date.setFullYear(date.getFullYear() + step);
-        }
+        const [y, m] = selectedMonth.split('-').map(Number);
+        const date = viewMode === 'monthly'
+            ? new Date(y, m - 1 + step, 1)
+            : new Date(y + step, m - 1, 1);
         setSelectedMonth(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`);
     };
 

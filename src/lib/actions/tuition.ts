@@ -96,12 +96,21 @@ export async function getTuitionDashboardData(month: string, currentUserId: stri
             const payment = monthlyData[monthKey]; // { base_amount, total_paid_amount, payment_details, status }
 
             const studentStatus = user.status;
-            const isEnded = student.enrollment_end_date && new Date(student.enrollment_end_date) < new Date(month);
+            const monthStartStr = `${year}-${monthKey}-01`;
+            const lastDayOfMonth = new Date(year, parseInt(monthKey, 10), 0).getDate();
+            const monthEndStr = `${year}-${monthKey}-${String(lastDayOfMonth).padStart(2, '0')}`;
+
+            const enrollStartStr = student.enrollment_start_date ? String(student.enrollment_start_date).split('T')[0] : null;
+            const enrollEndStr = student.enrollment_end_date ? String(student.enrollment_end_date).split('T')[0] : null;
+
+            const isNotEnrolledYet = !!enrollStartStr && enrollStartStr > monthEndStr;
+            const isEnded = !!enrollEndStr && enrollEndStr < monthStartStr;
             const isNotActive = studentStatus === 'suspended' || studentStatus === 'inactive' || 
                                 studentStatus === '휴강' || studentStatus === '종료' || 
                                 studentStatus === 'consulting' || studentStatus === '상담';
 
-            if (isEnded || isNotActive) return null;
+            // 해당 월에 수납 기록이 없는 경우: 아직 등록 전이거나 종료/비활성 상태면 제외
+            if (!payment && (isNotEnrolledYet || isEnded || isNotActive)) return null;
 
             const assignedTeacherIds = student.assigned_teachers || [];
             const teacherNames = assignedTeacherIds.map((tid: string) => teacherMap.get(tid) || tid).join(', ');
@@ -123,7 +132,7 @@ export async function getTuitionDashboardData(month: string, currentUserId: stri
                 displayBaseAmount = payment.base_amount ?? defaultMonthFee;
             }
 
-            const autoStatus = standardFee === 0 ? 'paid' : 'pending';
+            const autoStatus = displayBaseAmount === 0 ? 'paid' : 'pending';
 
             return {
                 student_id: user.id,
@@ -491,9 +500,7 @@ export async function getTuitionExportData(startMonth: string, endMonth: string,
                     assigned_teachers,
                     sub_subject,
                     main_subject,
-                    enrollment_start_date,
                     enrollment_end_date,
-                    attendance_schedule,
                     parent_phone
                 )
             `)

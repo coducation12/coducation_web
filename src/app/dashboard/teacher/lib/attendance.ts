@@ -146,20 +146,30 @@ export const getAttendanceData = async (date: Date, teacherId?: string | null): 
     }
 };
 
+export interface WeeklyAttendanceBundle {
+    byDate: Record<string, Student[]>;
+    byDayName: Record<string, Student[]>;
+    activeStudents: { id: string; name: string }[];
+}
+
 /**
- * 주간 캘린더용: 1주일치 날짜를 한 번의 API 호출로 일괄 조회하는 초고속 배치 함수
+ * 주간 캘린더 + 일일 스케줄 + 보강용 활성 학생 목록을 단 1회의 API 호출로 통합 조회
  */
-export const getWeeklyAttendanceData = async (
-    dates: Date[], 
+export const getWeeklyAttendanceBundle = async (
+    dates: Date[],
     teacherId?: string | null
-): Promise<{ [dayName: string]: Student[] }> => {
+): Promise<WeeklyAttendanceBundle> => {
     const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
-    const result: { [dayName: string]: Student[] } = {};
+    const byDate: Record<string, Student[]> = {};
+    const byDayName: Record<string, Student[]> = {};
     dates.forEach(d => {
-        result[dayNames[d.getDay()]] = [];
+        byDate[d.toLocaleDateString('en-CA')] = [];
+        byDayName[dayNames[d.getDay()]] = [];
     });
 
-    if (dates.length === 0) return result;
+    if (dates.length === 0) {
+        return { byDate, byDayName, activeStudents: [] };
+    }
 
     try {
         const sortedDates = [...dates].sort((a, b) => a.getTime() - b.getTime());
@@ -169,12 +179,11 @@ export const getWeeklyAttendanceData = async (
         const response = await fetch(`/api/dashboard/attendance?startDate=${startDate}&endDate=${endDate}`);
         if (!response.ok) {
             console.error('API에서 주간 출결 데이터 조회 실패', response.status);
-            return result;
+            return { byDate, byDayName, activeStudents: [] };
         }
 
         const { students, sessions, teachers } = await response.json();
 
-        // 세션을 date(YYYY-MM-DD) 기준으로 그룹화
         const sessionsByDate = new Map<string, any[]>();
         (sessions || []).forEach((session: any) => {
             const sDate = session.date;
@@ -185,17 +194,40 @@ export const getWeeklyAttendanceData = async (
             }
         });
 
-        // 각 날짜별로 매핑 적용
         dates.forEach(date => {
             const dateStr = date.toLocaleDateString('en-CA');
             const dayName = dayNames[date.getDay()];
             const sessionsForDate = sessionsByDate.get(dateStr) || [];
-            result[dayName] = processStudentsForDate(students, sessionsForDate, teachers, date, teacherId);
+            const processed = processStudentsForDate(students, sessionsForDate, teachers, date, teacherId);
+            byDate[dateStr] = processed;
+            byDayName[dayName] = processed;
         });
 
-        return result;
+        const normalizedTeacherId = teacherId?.toLowerCase();
+        const activeStudents = (students || [])
+            .filter((s: any) => {
+                if (!s.users?.name) return false;
+                if (!normalizedTeacherId) return true;
+                const assigned = Array.isArray(s.assigned_teachers) ? s.assigned_teachers : [];
+                return assigned.some((id: string) => id?.toLowerCase() === normalizedTeacherId);
+            })
+            .map((s: any) => ({ id: s.user_id, name: s.users.name }))
+            .sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'ko-KR'));
+
+        return { byDate, byDayName, activeStudents };
     } catch (error) {
-        console.error('getWeeklyAttendanceData 처리 중 예기치 못한 오류:', error);
-        return result;
+        console.error('getWeeklyAttendanceBundle 처리 중 예기치 못한 오류:', error);
+        return { byDate, byDayName, activeStudents: [] };
     }
+};
+
+/**
+ * 주간 캘린더용: 1주일치 날짜를 한 번의 API 호출로 일괄 조회하는 초고속 배치 함수
+ */
+export const getWeeklyAttendanceData = async (
+    dates: Date[], 
+    teacherId?: string | null
+): Promise<{ [dayName: string]: Student[] }> => {
+    const { byDayName } = await getWeeklyAttendanceBundle(dates, teacherId);
+    return byDayName;
 };

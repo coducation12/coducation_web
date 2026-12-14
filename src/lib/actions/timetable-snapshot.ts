@@ -18,7 +18,6 @@ export async function createTimetableSnapshot(year: number, month: number, data:
             }, { onConflict: 'year,month' });
 
         if (error) throw error;
-        revalidatePath('/dashboard/admin/timetable');
         return { success: true };
     } catch (error) {
         console.error('Failed to create timetable snapshot:', error);

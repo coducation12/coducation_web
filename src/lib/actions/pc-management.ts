@@ -44,6 +44,24 @@ export async function getPCRoomLayouts(academyName: string) {
 }
 
 /**
+ * 전체 학원의 모든 강의실 레이아웃 정보를 단일 쿼리로 조회합니다.
+ */
+export async function getAllPCRoomLayouts() {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('pc_room_layouts')
+      .select('academy_name, room_name, layout_data')
+      .order('room_name', { ascending: true });
+
+    if (error) throw error;
+    return { success: true, data: data as Pick<PCRoomLayout, 'academy_name' | 'room_name' | 'layout_data'>[] };
+  } catch (error: any) {
+    console.error('getAllPCRoomLayouts error:', error);
+    return { success: false, error: error.message };
+  }
+}
+
+/**
  * 강의실 레이아웃 정보를 저장하거나 업데이트합니다.
  */
 export async function savePCRoomLayout(data: {
@@ -64,10 +82,6 @@ export async function savePCRoomLayout(data: {
       });
 
     if (error) throw error;
-    
-    // 관련 경로 캐시 갱신
-    revalidatePath('/dashboard/admin/pc-management');
-    revalidatePath('/dashboard/teacher/pc-management');
 
     return { success: true };
   } catch (error: any) {
@@ -117,9 +131,6 @@ export async function deletePCRoom(academyName: string, roomName: string) {
       .eq('room_name', roomName);
 
     if (error) throw error;
-    
-    revalidatePath('/dashboard/admin/pc-management');
-    revalidatePath('/dashboard/teacher/pc-management');
 
     return { success: true };
   } catch (error: any) {

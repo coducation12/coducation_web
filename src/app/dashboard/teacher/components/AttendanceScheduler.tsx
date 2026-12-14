@@ -15,6 +15,7 @@ export function AttendanceScheduler({ teacherId }: { teacherId?: string }) {
   const {
     currentDate,
     students,
+    studentsByDay,
     allActiveStudents,
     isLoading,
     handlePrev,
@@ -70,6 +71,9 @@ export function AttendanceScheduler({ teacherId }: { teacherId?: string }) {
   const handleSaveStudent = async (formData: any) => {
     try {
       const form = new FormData();
+      if (selectedStudentForEdit?.id) {
+        form.append('userId', selectedStudentForEdit.id);
+      }
       Object.entries(formData).forEach(([key, value]) => {
         if (key === 'classSchedules') {
           form.append(key, JSON.stringify(value));
@@ -97,6 +101,7 @@ export function AttendanceScheduler({ teacherId }: { teacherId?: string }) {
         currentDate={currentDate} 
         teacherId={teacherId} 
         refreshTrigger={refreshTrigger}
+        studentsByDay={studentsByDay}
       />
 
       <Card className="bg-gradient-to-br from-cyan-900/20 to-blue-900/20 border-cyan-500/30">

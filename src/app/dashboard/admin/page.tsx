@@ -25,7 +25,7 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { DashboardPageWrapper } from "@/components/common/DashboardPageWrapper";
 import { getTuitionDashboardData } from "@/lib/actions/tuition";
-import { getPCRoomLayouts } from "@/lib/actions/pc-management";
+import { getAllPCRoomLayouts } from "@/lib/actions/pc-management";
 import { getAdminDashboardData } from "@/lib/actions";
 import { Progress } from "@/components/ui/progress";
 import { format } from "date-fns";
@@ -60,26 +60,16 @@ export default function AdminDashboardPage() {
     const [todayAttendanceList, setTodayAttendanceList] = useState<any[]>([]);
 
     const fetchData = async () => {
-        console.log('[Dashboard] fetchData started');
         try {
             setRefreshing(true);
-            
-            // 0. 현재 사용자 정보 (클라이언트 측 세션 시도만 하고 실패해도 진행)
-            console.log('[Dashboard] Fetching user auth...');
-            const { data: { user }, error: authError } = await supabase.auth.getUser();
-            console.log('[Dashboard] User auth result:', { user: user?.id, error: authError });
-            
-            const currentUserId = user?.id || '';
-            const currentUserRole = 'admin';
-            const currentMonth = format(new Date(), 'yyyy-MM-01');
-            const academies = ['코딩메이커', '광양코딩', '순천코딩', '여수코딩'];
 
-            // 1, 2, 3단계 데이터를 병렬로 요청
-            console.log('[Dashboard] Fetching all data in parallel...');
-            const [adminDataRes, tuitionRes, pcResults] = await Promise.all([
+            const currentMonth = format(new Date(), 'yyyy-MM-01');
+
+            // 불필요한 클라이언트 auth.getUser() 및 4회 분할 PC 조회 제거 -> 단일 병렬 호출로 통합
+            const [adminDataRes, tuitionRes, pcRes] = await Promise.all([
                 getAdminDashboardData(),
-                getTuitionDashboardData(currentMonth, currentUserId, currentUserRole),
-                Promise.all(academies.map(academy => getPCRoomLayouts(academy)))
+                getTuitionDashboardData(currentMonth, '', 'admin'),
+                getAllPCRoomLayouts()
             ]);
             
             // 1. 통합 데이터 처리
@@ -111,26 +101,24 @@ export default function AdminDashboardPage() {
                 });
             }
 
-            // 3. PC 상태 처리 (병렬 결과 합치기)
+            // 3. PC 상태 처리 (단일 쿼리 결과 집계)
             let allFaultyCount = 0;
             const allIssues: any[] = [];
 
-            pcResults.forEach((pcRes) => {
-                if (pcRes.success && pcRes.data) {
-                    pcRes.data.forEach((room: any) => {
-                        const layout = room.layout_data as any[] || [];
-                        const roomFaulty = layout.filter(pc => pc.status !== '정상 작동');
-                        allFaultyCount += roomFaulty.length;
-                        if (roomFaulty.length > 0) {
-                            allIssues.push({
-                                roomName: room.room_name,
-                                academy: room.academy_name,
-                                count: roomFaulty.length
-                            });
-                        }
-                    });
-                }
-            });
+            if (pcRes.success && pcRes.data) {
+                pcRes.data.forEach((room: any) => {
+                    const layout = room.layout_data as any[] || [];
+                    const roomFaulty = layout.filter(pc => pc.status !== '정상 작동');
+                    allFaultyCount += roomFaulty.length;
+                    if (roomFaulty.length > 0) {
+                        allIssues.push({
+                            roomName: room.room_name,
+                            academy: room.academy_name,
+                            count: roomFaulty.length
+                        });
+                    }
+                });
+            }
 
             // 상태 업데이트
             setStats({

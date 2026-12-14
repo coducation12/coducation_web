@@ -52,12 +52,8 @@ export function useStudentsData() {
         const loadData = async () => {
             setIsLoading(true);
             try {
-                // 병렬 실행: 강사 정보와 학생 정보를 동시에 요청하되 Promise를 공유하여 중복 호출 방지
-                const teachersPromise = fetchTeachers();
-                await Promise.all([
-                    teachersPromise,
-                    fetchStudents(teachersPromise)
-                ]);
+                // /api/dashboard/students 응답에 전체 활성 강사 목록도 함께 포함되어 단일 요청으로 통합
+                await fetchStudents();
             } catch (error) {
                 console.error("Data loading error:", error);
             } finally {
@@ -102,10 +98,23 @@ export function useStudentsData() {
             setUserId(currentUserId);
             setUserRole(jsonRes.userRole);
 
-            // 강사 정보 Promise를 재사용하거나 전역 상태/신규 조회 활용
+            // API 응답에 포함된 강사 목록 정규화 및 상태 반영 (중복 Server Action 호출 제거)
+            const apiTeachers = (jsonRes.teachers || []).map((t: any) => {
+                const detail = Array.isArray(t.teachers) ? t.teachers[0] : t.teachers;
+                return {
+                    id: t.id,
+                    name: t.name,
+                    label_color: detail?.label_color || t.label_color || '#00fff7'
+                };
+            });
+
+            if (apiTeachers.length > 0) {
+                setTeachers(apiTeachers);
+            }
+
             const resolvedTeachers = teachersData
                 ? (Array.isArray(teachersData) ? teachersData : await teachersData)
-                : (teachers.length > 0 ? teachers : await fetchTeachers());
+                : (apiTeachers.length > 0 ? apiTeachers : (teachers.length > 0 ? teachers : await fetchTeachers()));
             const currentTeachers = resolvedTeachers || [];
 
             // Student 타입에 맞게 매핑

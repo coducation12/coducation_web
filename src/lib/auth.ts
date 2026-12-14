@@ -27,6 +27,8 @@ export const getAuthenticatedUser = cache(async (): Promise<User | null> => {
       }
     }
 
+    let userResult: { data: any; error: any };
+
     if (userRole === 'teacher' || userRole === 'admin') {
       if (!authToken) {
         console.warn(`보안 경고: ${userRole} 권한 요청이나 auth_token이 없습니다. 접근을 차단합니다.`);
@@ -34,10 +36,16 @@ export const getAuthenticatedUser = cache(async (): Promise<User | null> => {
       }
 
       try {
-        // Auth 토큰으로 사용자 검증
-        // 미들웨어가 이미 만료 토큰을 갱신해주었으므로, 여기서는 토큰 유효성만 확인합니다.
-        // data가 null일 수 있으므로 구조분해할당 시 TypeError가 나지 않도록 안전하게 한 단계씩 획득합니다.
-        const response = await supabase.auth.getUser(authToken);
+        // Auth 토큰 검증과 users 테이블 조회를 병렬 실행하여 SSR 인증 왕복 횟수 2회 -> 1회 단축
+        const [response, dbRes] = await Promise.all([
+          supabase.auth.getUser(authToken),
+          supabaseAdmin
+            .from('users')
+            .select('*')
+            .eq('id', userId)
+            .single()
+        ]);
+
         const authUser = response?.data?.user;
         const authError = response?.error;
 
@@ -56,19 +64,22 @@ export const getAuthenticatedUser = cache(async (): Promise<User | null> => {
           }
           return null;
         }
+
+        userResult = dbRes;
       } catch (err: any) {
         // Next.js 개발 환경에서 console.error로 Error 객체를 그대로 찍으면 화면 전체가 크래시 오버레이로 덮이므로 warn을 사용하고 안전하게 문자열 형태로 남깁니다.
         console.warn('[RSC] Auth 검증 중 예외 발생:', err?.message || String(err));
         return null;
       }
+    } else {
+      userResult = await supabaseAdmin
+        .from('users')
+        .select('*')
+        .eq('id', userId)
+        .single();
     }
 
-    // DB에서 사용자 정보 조회 (학생이거나, Admin/Teacher 토큰 검증이 성공한 경우만 여기까지 도달)
-    const { data, error } = await supabaseAdmin
-      .from('users')
-      .select('*')
-      .eq('id', userId)
-      .single();
+    const { data, error } = userResult;
 
     if (error || !data) return null;
 

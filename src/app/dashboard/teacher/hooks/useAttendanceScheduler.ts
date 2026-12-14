@@ -1,8 +1,23 @@
-import { useState, useEffect, useCallback } from "react";
-import { supabase } from "@/lib/supabase";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Student, AttendanceStatus, AttendanceSession } from "../components/types";
-import { getAttendanceData } from "../lib/attendance";
-import { saveAttendanceSessionAction, deleteAttendanceSessionAction, getActiveStudentsList } from "@/lib/actions";
+import { getWeeklyAttendanceBundle } from "../lib/attendance";
+import { saveAttendanceSessionAction, deleteAttendanceSessionAction } from "@/lib/actions";
+
+const DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
+
+const getWeekDatesFor = (date: Date): Date[] => {
+    const week: Date[] = [];
+    const startOfWeek = new Date(date);
+    startOfWeek.setHours(0, 0, 0, 0);
+    startOfWeek.setDate(startOfWeek.getDate() - startOfWeek.getDay());
+
+    for (let i = 0; i < 7; i++) {
+        const day = new Date(startOfWeek);
+        day.setDate(startOfWeek.getDate() + i);
+        week.push(day);
+    }
+    return week;
+};
 
 // 자동 결석 처리 함수
 const processAutoAbsence = (students: Student[], currentDate: Date): Student[] => {
@@ -43,55 +58,78 @@ const processAutoAbsence = (students: Student[], currentDate: Date): Student[] =
 
 export const useAttendanceScheduler = (teacherId?: string) => {
     const [currentDate, setCurrentDate] = useState(new Date());
-    const [students, setStudents] = useState<Student[]>([]);
+    const [studentsByDate, setStudentsByDate] = useState<Record<string, Student[]>>({});
     const [allActiveStudents, setAllActiveStudents] = useState<{ id: string, name: string }[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [refreshTrigger, setRefreshTrigger] = useState(0);
     const [updatingIds, setUpdatingIds] = useState<Set<string>>(new Set());
 
-    // 모든 활성 학생 목록 가져오기 (보강 등록용 - 🟢 초경량 Server Action 최적화 완료)
-    useEffect(() => {
-        const fetchAllStudents = async () => {
-            try {
-                const result = await getActiveStudentsList(teacherId);
-                if (!result.success) return;
+    const currentDateStr = currentDate.toLocaleDateString('en-CA');
+    const weekStartStr = useMemo(() => {
+        const start = new Date(currentDate);
+        start.setHours(0, 0, 0, 0);
+        start.setDate(start.getDate() - start.getDay());
+        return start.toLocaleDateString('en-CA');
+    }, [currentDate]);
 
-                const activeList = (result.data || [])
-                    .sort((a: any, b: any) => a.name.localeCompare(b.name, 'ko-KR'));
-                setAllActiveStudents(activeList);
-            } catch (err) {
-                console.error("Failed to fetch all active students via secure API", err);
+    const weekDates = useMemo(() => getWeekDatesFor(currentDate), [weekStartStr]);
+    const weekDatesRef = useRef(weekDates);
+    weekDatesRef.current = weekDates;
+
+    // 주간 단위로 단 1회만 통합 조회 (같은 주 내 날짜 이동은 0ms 즉시 전환)
+    useEffect(() => {
+        let cancelled = false;
+        const fetchWeek = async () => {
+            setIsLoading(true);
+            const bundle = await getWeeklyAttendanceBundle(weekDatesRef.current, teacherId);
+            if (!cancelled) {
+                setStudentsByDate(bundle.byDate);
+                if (bundle.activeStudents.length > 0 || allActiveStudents.length === 0) {
+                    setAllActiveStudents(bundle.activeStudents);
+                }
+                setIsLoading(false);
             }
         };
-        fetchAllStudents();
-    }, [teacherId]);
 
-    // 날짜 변경 시 학생 데이터 새로 불러오기
-    useEffect(() => {
-        const fetchStudents = async () => {
-            setIsLoading(true);
-            const studentsData = await getAttendanceData(currentDate, teacherId);
-            setStudents(studentsData);
-            setIsLoading(false);
-        };
+        fetchWeek();
+        return () => { cancelled = true; };
+    }, [weekStartStr, teacherId]);
 
-        fetchStudents();
-    }, [currentDate, teacherId]);
+    const students = useMemo(
+        () => studentsByDate[currentDateStr] || [],
+        [studentsByDate, currentDateStr]
+    );
 
-    const refreshData = async () => {
-        const studentsData = await getAttendanceData(currentDate, teacherId);
-        setStudents(studentsData);
+    const studentsByDay = useMemo(() => {
+        const map: Record<string, Student[]> = {};
+        weekDates.forEach(d => {
+            map[DAY_NAMES[d.getDay()]] = studentsByDate[d.toLocaleDateString('en-CA')] || [];
+        });
+        return map;
+    }, [studentsByDate, weekDates]);
+
+    const refreshData = useCallback(async () => {
+        const bundle = await getWeeklyAttendanceBundle(weekDatesRef.current, teacherId);
+        setStudentsByDate(bundle.byDate);
+        setAllActiveStudents(bundle.activeStudents);
         setRefreshTrigger(prev => prev + 1);
-    };
+    }, [teacherId]);
 
     // 자동 결석 처리 (1분마다 체크)
     useEffect(() => {
         const interval = setInterval(() => {
-            setStudents(prev => processAutoAbsence(prev, currentDate));
+            setStudentsByDate(prev => {
+                const dayList = prev[currentDateStr];
+                if (!dayList || dayList.length === 0) return prev;
+                const updated = processAutoAbsence(dayList, currentDate);
+                const changed = updated.some((s, idx) => s !== dayList[idx]);
+                if (!changed) return prev;
+                return { ...prev, [currentDateStr]: updated };
+            });
         }, 60000); // 1분마다 체크
 
         return () => clearInterval(interval);
-    }, [currentDate]);
+    }, [currentDate, currentDateStr]);
 
     const handlePrev = useCallback(() => {
         setCurrentDate(prev => {
@@ -113,29 +151,31 @@ export const useAttendanceScheduler = (teacherId?: string) => {
         // 이미 처리 중인 ID면 무시 (중복 클릭 방지)
         if (updatingIds.has(id)) return;
 
-        console.log(`[Attendance] Updating session ${id} to ${value}`);
-        
+        const today = currentDateStr;
         setUpdatingIds(prev => new Set(prev).add(id));
 
-        // 1. 로컬 상태 업데이트 (Optimistic UI)
-        setStudents(prev => prev.map(student => {
-            const sessionIdx = student.sessions.findIndex(s => s.id === id);
-            if (sessionIdx === -1) return student;
+        // 1. 로컬 상태 업데이트 (Optimistic UI - 주간 캐시와 일일 목록 동시 반영)
+        setStudentsByDate(prev => {
+            const dayList = prev[today] || [];
+            const updatedList = dayList.map(student => {
+                const sessionIdx = student.sessions.findIndex(s => s.id === id);
+                if (sessionIdx === -1) return student;
 
-            const updatedSessions = [...student.sessions];
-            updatedSessions[sessionIdx] = {
-                ...updatedSessions[sessionIdx],
-                attendanceTime: {
-                    ...updatedSessions[sessionIdx].attendanceTime,
-                    status: value,
-                    checkedAt: value === 'unregistered' ? undefined : new Date()
-                }
-            };
-            return { ...student, sessions: updatedSessions };
-        }));
-        
+                const updatedSessions = [...student.sessions];
+                updatedSessions[sessionIdx] = {
+                    ...updatedSessions[sessionIdx],
+                    attendanceTime: {
+                        ...updatedSessions[sessionIdx].attendanceTime,
+                        status: value,
+                        checkedAt: value === 'unregistered' ? undefined : new Date()
+                    }
+                };
+                return { ...student, sessions: updatedSessions };
+            });
+            return { ...prev, [today]: updatedList };
+        });
+
         try {
-            const today = currentDate.toLocaleDateString('en-CA');
             const realUserId = id.split('-').slice(0, 5).join('-');
             const isMakeup = id.includes('-makeup-');
             const sessionType = isMakeup ? 'makeup' : 'regular';
@@ -180,20 +220,25 @@ export const useAttendanceScheduler = (teacherId?: string) => {
             }
 
             if (serverResult?.success) {
-                // 서버 결과가 성공적이면 로컬 상태를 최신화 (id 등)하고 리프레시는 건너뜀
+                // 서버 결과가 성공적이면 로컬 상태를 최신화 (id 생성 또는 정규 세션 삭제 시 id 제거)
                 const resultId = (serverResult as any).id;
-                if (resultId) {
-                    setStudents(prev => prev.map(student => {
-                        const sessionIdx = student.sessions.findIndex(s => s.id === id);
-                        if (sessionIdx === -1) return student;
+                const shouldClearId = value === 'unregistered' && !isMakeup;
+                if (resultId || shouldClearId) {
+                    setStudentsByDate(prev => {
+                        const dayList = prev[today] || [];
+                        const updatedList = dayList.map(student => {
+                            const sessionIdx = student.sessions.findIndex(s => s.id === id);
+                            if (sessionIdx === -1) return student;
 
-                        const updatedSessions = [...student.sessions];
-                        updatedSessions[sessionIdx] = {
-                            ...updatedSessions[sessionIdx],
-                            sessionId: resultId
-                        };
-                        return { ...student, sessions: updatedSessions };
-                    }));
+                            const updatedSessions = [...student.sessions];
+                            updatedSessions[sessionIdx] = {
+                                ...updatedSessions[sessionIdx],
+                                sessionId: shouldClearId ? undefined : resultId
+                            };
+                            return { ...student, sessions: updatedSessions };
+                        });
+                        return { ...prev, [today]: updatedList };
+                    });
                 }
             } else {
                 // 에러 발생 시 데이터 정합성을 위해 리프레시
@@ -209,11 +254,12 @@ export const useAttendanceScheduler = (teacherId?: string) => {
                 return newSet;
             });
         }
-    }, [currentDate, teacherId, students, updatingIds]);
+    }, [currentDateStr, teacherId, students, updatingIds, refreshData]);
 
     return {
         currentDate,
         students,
+        studentsByDay,
         allActiveStudents,
         isLoading,
         refreshTrigger,

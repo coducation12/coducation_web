@@ -21,16 +21,18 @@ const navItems = [
   { href: "/dashboard/teacher/community", label: "커뮤니티", icon: <Users className="w-5 h-5" /> },
 ];
 
-export function TeacherSidebar() {
+export function TeacherSidebar({ initialUserName }: { initialUserName?: string } = {}) {
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [userName, setUserName] = useState<string>("");
+  const [userName, setUserName] = useState<string>(initialUserName || "");
   const [pendingCount, setPendingCount] = useState(0);
   const { faultyCount } = usePCStatus();
 
   useEffect(() => {
-    fetchUserInfo();
+    if (!initialUserName) {
+      fetchUserInfo();
+    }
     fetchPendingCount();
 
     // 실시간 구독 설정

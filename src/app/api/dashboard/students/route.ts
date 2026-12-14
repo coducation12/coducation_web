@@ -14,6 +14,7 @@ export async function GET(request: NextRequest) {
 
         const { searchParams } = new URL(request.url);
         const showAll = searchParams.get('all') === 'true';
+        const isTimetableMode = searchParams.get('mode') === 'timetable';
 
         // Query students query
         let query = supabaseAdmin
@@ -66,7 +67,7 @@ export async function GET(request: NextRequest) {
 
         const studentIds = (data || []).map((s: any) => s.user_id);
 
-        // 2. 당월 출석 횟수 계산, 시간표 스케줄 데이터, 학습 진도 조회를 병렬로 실행
+        // 2. 당월 출석 횟수 계산, 시간표 스케줄 데이터, 학습 진도, 전체 활성 강사 목록을 병렬로 실행 (3 RTT -> 2 RTT)
         const now = new Date();
         const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toLocaleDateString('en-CA');
         const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toLocaleDateString('en-CA');
@@ -82,16 +83,21 @@ export async function GET(request: NextRequest) {
             attendanceQuery = attendanceQuery.eq('teacher_id', userId);
         }
 
-        const [attendanceRes, schedulesRes, progressRes] = await Promise.all([
-            attendanceQuery,
+        const [attendanceRes, schedulesRes, progressRes, teachersRes] = await Promise.all([
+            !isTimetableMode ? attendanceQuery : Promise.resolve({ data: [], error: null }),
             studentIds.length > 0 ? supabaseAdmin
                 .from('student_schedules')
                 .select('student_id, day_of_week, start_time, end_time, teacher_id')
                 .in('student_id', studentIds) : Promise.resolve({ data: [], error: null }),
-            studentIds.length > 0 ? supabaseAdmin
+            (!isTimetableMode && studentIds.length > 0) ? supabaseAdmin
                 .from('student_progresses')
                 .select('student_id, id, category, title, percentage, status')
-                .in('student_id', studentIds) : Promise.resolve({ data: [], error: null })
+                .in('student_id', studentIds) : Promise.resolve({ data: [], error: null }),
+            supabaseAdmin
+                .from('users')
+                .select('id, name, teachers(label_color)')
+                .eq('role', 'teacher')
+                .eq('status', 'active')
         ]);
 
         const attendanceCounts: Record<string, number> = {};
@@ -144,18 +150,7 @@ export async function GET(request: NextRequest) {
             monthlyAttendanceCount: attendanceCounts[student.user_id] || 0
         }));
 
-        // 4. 담당 강사들의 정보(이름, 색상) 조회
-        const assignedTeacherIds = new Set<string>();
-        dataWithCounts.forEach((s: any) => {
-            if (Array.isArray(s.assigned_teachers)) {
-                s.assigned_teachers.forEach((id: string) => assignedTeacherIds.add(id));
-            }
-        });
-
-        const { data: teachersData } = await supabaseAdmin
-            .from('users')
-            .select('id, name, teachers(label_color)')
-            .in('id', Array.from(assignedTeacherIds));
+        const teachersData = teachersRes.data || [];
 
         return NextResponse.json({
             data: dataWithCounts,

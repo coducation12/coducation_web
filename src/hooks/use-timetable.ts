@@ -60,8 +60,12 @@ export const useTimetable = (options?: TimetableOptions) => {
                 return;
             }
 
-            // 실시간 데이터 로드 (기존 로직 - 옵션이 없는 경우)
-            const response = await fetch('/api/dashboard/students?all=true');
+            // 실시간 데이터 로드: 시간표 전용 경량 모드 + 학원 설정(unit_threshold)을 병렬 요청
+            const [response, contentRes] = await Promise.all([
+                fetch('/api/dashboard/students?all=true&mode=timetable'),
+                getContent().catch(() => ({ data: null }))
+            ]);
+
             if (!response.ok) {
                 console.error('Failed to fetch students for timetable');
                 setStudents([]);
@@ -120,23 +124,35 @@ export const useTimetable = (options?: TimetableOptions) => {
                     };
                 });
 
-            setStudents(convertedStudents);
-            setTeacherNames(Object.fromEntries(teacherMap.entries()));
+            const teacherNamesObj = Object.fromEntries(teacherMap.entries());
+            const threshold = contentRes?.data?.unit_threshold?.toString() || '8';
 
-            const { data: contentResult } = await getContent();
-            const threshold = contentResult?.unit_threshold?.toString() || '8';
+            setStudents(convertedStudents);
+            setTeacherNames(teacherNamesObj);
             setUnitThreshold(threshold);
 
-            // 현재 월인 경우에만 백그라운드에서 실시간 데이터를 자동으로 덮어씌워 스냅샷을 생성/갱신합니다.
+            // 현재 월 스냅샷은 세션 내 데이터가 변경된 경우에만 백그라운드 갱신 (단순 재방문 시 불필요한 쓰기 방지)
             const now = new Date();
             const currentYear = now.getFullYear();
             const currentMonth = now.getMonth() + 1;
-
-            createTimetableSnapshot(currentYear, currentMonth, {
+            const snapshotPayload = {
                 students: convertedStudents,
-                teacherNames: Object.fromEntries(teacherMap.entries()),
+                teacherNames: teacherNamesObj,
                 unitThreshold: threshold
-            }).catch(err => console.error("Failed to auto-save timetable snapshot in background:", err));
+            };
+            const snapshotKey = `timetable_snapshot_hash_${currentYear}_${currentMonth}`;
+            const payloadDigest = `${convertedStudents.length}:${threshold}:${convertedStudents.map((s: any) => `${s.id}:${Object.keys(s.schedule || {}).sort().map(d => `${d}-${s.schedule[d]?.startTime}-${s.schedule[d]?.endTime}`).join(',')}`).join('|')}`;
+            const lastSavedDigest = typeof window !== 'undefined' ? sessionStorage.getItem(snapshotKey) : null;
+
+            if (lastSavedDigest !== payloadDigest) {
+                createTimetableSnapshot(currentYear, currentMonth, snapshotPayload)
+                    .then(res => {
+                        if (res?.success && typeof window !== 'undefined') {
+                            sessionStorage.setItem(snapshotKey, payloadDigest);
+                        }
+                    })
+                    .catch(err => console.error("Failed to auto-save timetable snapshot in background:", err));
+            }
         } catch (error) {
             console.error('시간표 데이터 로드 실패:', error);
             // 에러 발생 시에도 빈 상태로 초기화하여 로딩 종료

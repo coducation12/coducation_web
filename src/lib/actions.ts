@@ -593,7 +593,9 @@ export async function addStudent(formData: FormData, isSignup: boolean = false) 
       return { success: false, error: studentError.message };
     }
 
-    // 5. student_schedules 테이블에 스케줄 데이터 INSERT (1:N 정규화)
+    // 5. student_schedules 및 student_progresses 병렬 등록
+    const postInsertPromises: Promise<any>[] = [];
+
     if (Object.keys(attendanceSchedule).length > 0) {
       const scheduleInserts = Object.entries(attendanceSchedule).map(([dayNumber, value]: [string, any]) => ({
         student_id: userData.id,
@@ -603,16 +605,16 @@ export async function addStudent(formData: FormData, isSignup: boolean = false) 
         teacher_id: value.teacherId && value.teacherId !== 'none' ? value.teacherId : null
       }));
 
-      const { error: scheduleError } = await supabaseAdmin
-        .from('student_schedules')
-        .insert(scheduleInserts);
-
-      if (scheduleError) {
-        console.error('시간표 스케줄 등록 실패:', scheduleError);
-      }
+      postInsertPromises.push(
+        supabaseAdmin
+          .from('student_schedules')
+          .insert(scheduleInserts)
+          .then(({ error: scheduleError }: any) => {
+            if (scheduleError) console.error('시간표 스케줄 등록 실패:', scheduleError);
+          })
+      );
     }
 
-    // 5-2. student_progresses 테이블에 초기 학습 진도 등록
     if (initialProgress.length > 0) {
       const progressInserts = initialProgress.map((p: any) => ({
         id: p.id,
@@ -624,20 +626,19 @@ export async function addStudent(formData: FormData, isSignup: boolean = false) 
         xp_awarded: false
       }));
 
-      const { error: progressError } = await supabaseAdmin
-        .from('student_progresses')
-        .insert(progressInserts);
-
-      if (progressError) {
-        console.error('초기 학습 진도 등록 실패:', progressError);
-      }
+      postInsertPromises.push(
+        supabaseAdmin
+          .from('student_progresses')
+          .insert(progressInserts)
+          .then(({ error: progressError }: any) => {
+            if (progressError) console.error('초기 학습 진도 등록 실패:', progressError);
+          })
+      );
     }
 
-    revalidatePath('/dashboard/admin/students', 'page');
-    revalidatePath('/dashboard/teacher/students', 'page');
-    revalidatePath('/dashboard/teacher', 'page');
-    revalidatePath('/dashboard/admin/timetable', 'page');
-    revalidatePath('/dashboard/teacher/timetable', 'page');
+    if (postInsertPromises.length > 0) {
+      await Promise.all(postInsertPromises);
+    }
 
     return { success: true, data: userData };
   } catch (error) {
@@ -701,16 +702,24 @@ export async function updateStudent(formData: FormData) {
       is_special_education: formData.get('is_special_education') === 'true'
     };
 
-    // 1. 학생 계정 정보 및 ID 확인
-    const { data: existingUser, error: userFetchError } = await supabaseAdmin
-      .from('users')
-      .select('id')
-      .eq('username', studentData.studentId)
-      .single();
+    // 1. 학생 계정 정보 및 ID 확인 (userId가 전달되면 불필요한 username 조회 생략)
+    const providedUserId = formData.get('userId') as string | null;
+    let resolvedUserId = providedUserId || '';
 
-    if (userFetchError || !existingUser) {
-      return { success: false, error: '학생을 찾을 수 없습니다.' };
+    if (!resolvedUserId) {
+      const { data: fetchedUser, error: userFetchError } = await supabaseAdmin
+        .from('users')
+        .select('id')
+        .eq('username', studentData.studentId)
+        .single();
+
+      if (userFetchError || !fetchedUser) {
+        return { success: false, error: '학생을 찾을 수 없습니다.' };
+      }
+      resolvedUserId = fetchedUser.id;
     }
+
+    const existingUser = { id: resolvedUserId };
 
     // 2. 권한 확인 (강사의 경우 본인 담당 요일만 수정 가능)
     let finalAttendanceSchedule: any = {};
@@ -944,13 +953,6 @@ export async function updateStudent(formData: FormData) {
 
     if (userResult.error) throw userResult.error;
     if (studentResult.error) throw studentResult.error;
-
-    console.log('--- updateStudent 성공 (병렬 처리 완료) ---');
-    revalidatePath('/dashboard/admin/students', 'page');
-    revalidatePath('/dashboard/teacher/students', 'page');
-    revalidatePath('/dashboard/teacher', 'page');
-    revalidatePath('/dashboard/admin/timetable', 'page');
-    revalidatePath('/dashboard/teacher/timetable', 'page');
 
     return { success: true, message: '학생 정보가 성공적으로 업데이트되었습니다.' };
   } catch (error: any) {
@@ -3180,13 +3182,6 @@ export async function deleteStudent(studentId: string) {
       return { success: false, error: `학생 계정 삭제에 실패했습니다: ${deleteStudentRes.error.message}` };
     }
 
-    // 캐시 재검증 및 화면 새로고침 유도
-    revalidatePath('/dashboard/admin/students', 'page');
-    revalidatePath('/dashboard/teacher/students', 'page');
-    revalidatePath('/dashboard/teacher', 'page');
-    revalidatePath('/dashboard/admin/timetable', 'page');
-    revalidatePath('/dashboard/teacher/timetable', 'page');
-
     return {
       success: true,
       message: `${studentData.name} 학생의 계정이 성공적으로 삭제되었습니다.`
@@ -3785,39 +3780,24 @@ export const getStudentProgress = cache(async (studentId: string) => {
  */
 export async function addStudentXP(studentId: string, amount: number, reason: string) {
   try {
-    // RPC를 사용하여 원자적으로 XP 증가 (성능 최적화 및 동시성 해결)
-    const { data: updatedStudent, error: updateError } = await supabaseAdmin
-      .rpc('increment_student_xp', { 
-        target_user_id: studentId, 
-        amount: amount 
-      });
+    const { data: student, error: fetchError } = await supabaseAdmin
+      .from('students')
+      .select('total_xp')
+      .eq('user_id', studentId)
+      .single();
 
-    if (updateError) {
-      // RPC가 없는 경우 대비한 Fallback (이전 방식)
-      console.warn('increment_student_xp RPC가 없어 Fallback 로직 실행:', updateError.message);
-      
-      const { data: student, error: fetchError } = await supabaseAdmin
-        .from('students')
-        .select('total_xp')
-        .eq('user_id', studentId)
-        .single();
+    if (fetchError) throw fetchError;
 
-      if (fetchError) throw fetchError;
+    const newXP = (student?.total_xp || 0) + amount;
 
-      const newXP = (student?.total_xp || 0) + amount;
+    const { error: updateError } = await supabaseAdmin
+      .from('students')
+      .update({ total_xp: newXP })
+      .eq('user_id', studentId);
 
-      const { error: updateOldError } = await supabaseAdmin
-        .from('students')
-        .update({ total_xp: newXP })
-        .eq('user_id', studentId);
+    if (updateError) throw updateError;
 
-      if (updateOldError) throw updateOldError;
-      
-      return { success: true, total_xp: newXP };
-    }
-    
-    console.log(`XP 지급 완료: ${studentId}에게 ${amount} XP 부여 (사유: ${reason})`);
-    return { success: true, total_xp: updatedStudent?.[0]?.total_xp };
+    return { success: true, total_xp: newXP };
   } catch (error) {
     console.error('XP 지급 중 오류:', error);
     return { success: false, error: 'XP 지급에 실패했습니다.' };
@@ -3837,44 +3817,47 @@ export async function updateStudentProgress(studentId: string, progressData: any
     const main_subject = ongoingItems[0]?.category || ongoingItems[0]?.title || null;
     const sub_subject = ongoingItems[1]?.category || ongoingItems[1]?.title || null;
 
-    // [공유 로직] 진도 내 결과물 중 커뮤니티 공유 대상(isShared) 데이터가 있으면 게시글 생성
-    let sharedAny = false;
+    // [공유 로직] 진도 내 결과물 중 커뮤니티 공유 대상(isShared) 데이터가 있으면 병렬 게시글 생성
+    const shareTasks: Promise<void>[] = [];
 
     for (const cur of learningProgress) {
       if (!cur.results || !Array.isArray(cur.results)) continue;
-      
+
       for (const res of cur.results) {
-        // 이미 게시되었거나 공유 설정이 안 된 경우 건너뜀
         if (!res.isShared || res.isPosted) continue;
 
-        // 커뮤니티 게시글 생성
         const contentText = `${res.description || ''}\n\n${res.url ? `링크: ${res.url}` : ''}`;
-        
-        const { data: postData, error: postError } = await supabaseAdmin
-          .from('community_posts')
-          .insert({
-            user_id: studentId,
-            title: `[${cur.title}] ${res.title}`,
-            content: contentText,
-            images: res.imageUrl ? [res.imageUrl] : []
-          })
-          .select('id')
-          .single();
-        
-        if (!postError && postData) {
-          // 게시 완료 및 게시글 ID 저장
-          res.postId = postData.id;
-          res.isPosted = true;
-          sharedAny = true;
-        } else if (postError) {
-          console.error('커뮤니티 게시 실패:', postError);
-        }
+        shareTasks.push(
+          (async () => {
+            const { data: postData, error: postError } = await supabaseAdmin
+              .from('community_posts')
+              .insert({
+                user_id: studentId,
+                title: `[${cur.title}] ${res.title}`,
+                content: contentText,
+                images: res.imageUrl ? [res.imageUrl] : []
+              })
+              .select('id')
+              .single();
+
+            if (!postError && postData) {
+              res.postId = postData.id;
+              res.isPosted = true;
+            } else if (postError) {
+              console.error('커뮤니티 게시 실패:', postError);
+            }
+          })()
+        );
       }
+    }
+
+    if (shareTasks.length > 0) {
+      await Promise.all(shareTasks);
     }
 
     // XP 보상 체크 (학습 완료 및 자격증 취득)
     let totalXpBonus = 0;
-    
+
     // 1. 학습 완료 보상 (10,000 XP)
     for (const cur of learningProgress) {
       if (cur.status === 'completed' && !cur.xpAwarded) {
@@ -3886,7 +3869,6 @@ export async function updateStudentProgress(studentId: string, progressData: any
     // 2. 자격증 취득 보상 (10,000 XP)
     if (achievementRecords.attained) {
       for (const cert of achievementRecords.attained) {
-        // 날짜가 있고 아직 XP가 지급되지 않은 항목
         if (cert.date && cert.date.trim() !== "" && !cert.xpAwarded) {
           totalXpBonus += 10000;
           cert.xpAwarded = true;
@@ -3894,110 +3876,105 @@ export async function updateStudentProgress(studentId: string, progressData: any
       }
     }
 
-    // 🟢 관계형 student_progresses 및 student_achievements 갱신 (Reconciliation)
-    
-    // 1) student_progresses 테이블 갱신
-    // incoming IDs 수집
-    const incomingProgressIds = learningProgress.map((p: any) => p.id).filter(Boolean);
-    
-    // 먼저 삭제 처리 (기존에 있었으나 incoming에 없는 항목 삭제)
-    if (incomingProgressIds.length > 0) {
-      const { error: deleteProgError } = await supabaseAdmin
-        .from('student_progresses')
-        .delete()
-        .eq('student_id', studentId)
-        .not('id', 'in', `(${incomingProgressIds.map((id: string) => `'${id}'`).join(',')})`);
-      if (deleteProgError) throw deleteProgError;
-    } else {
-      const { error: deleteProgAllError } = await supabaseAdmin
-        .from('student_progresses')
-        .delete()
-        .eq('student_id', studentId);
-      if (deleteProgAllError) throw deleteProgAllError;
-    }
+    // 🟢 관계형 student_progresses, student_achievements, students 갱신을 병렬 처리
+    const syncProgresses = async () => {
+      const incomingProgressIds = learningProgress.map((p: any) => p.id).filter(Boolean);
 
-    // incoming 항목들 UPSERT
-    if (learningProgress.length > 0) {
-      const progressesToUpsert = learningProgress.map((p: any) => ({
-        id: p.id || crypto.randomUUID(),
-        student_id: studentId,
-        category: p.category || '',
-        title: p.title || '',
-        percentage: p.percentage || 0,
-        status: p.status || 'ongoing',
-        results: p.results || [],
-        xp_awarded: p.xpAwarded || false
-      }));
+      if (incomingProgressIds.length > 0) {
+        const { error: deleteProgError } = await supabaseAdmin
+          .from('student_progresses')
+          .delete()
+          .eq('student_id', studentId)
+          .not('id', 'in', `(${incomingProgressIds.map((id: string) => `'${id}'`).join(',')})`);
+        if (deleteProgError) throw deleteProgError;
+      } else {
+        const { error: deleteProgAllError } = await supabaseAdmin
+          .from('student_progresses')
+          .delete()
+          .eq('student_id', studentId);
+        if (deleteProgAllError) throw deleteProgAllError;
+      }
 
-      const { error: upsertProgError } = await supabaseAdmin
-        .from('student_progresses')
-        .upsert(progressesToUpsert);
-      if (upsertProgError) throw upsertProgError;
-    }
+      if (learningProgress.length > 0) {
+        const progressesToUpsert = learningProgress.map((p: any) => ({
+          id: p.id || crypto.randomUUID(),
+          student_id: studentId,
+          category: p.category || '',
+          title: p.title || '',
+          percentage: p.percentage || 0,
+          status: p.status || 'ongoing',
+          results: p.results || [],
+          xp_awarded: p.xpAwarded || false
+        }));
 
-    // 2) student_achievements 테이블 갱신
-    const combinedAchievements = [
-      ...(achievementRecords.attained || []).map((a: any) => ({
-        id: a.id || crypto.randomUUID(),
-        student_id: studentId,
-        type: 'certificate',
-        title: a.title || '',
-        date: a.date || null,
-        xp_awarded: a.xpAwarded || false
-      })),
-      ...(achievementRecords.awards || []).map((a: any) => ({
-        id: a.id || crypto.randomUUID(),
-        student_id: studentId,
-        type: 'award',
-        title: a.title || '',
-        date: a.date || null,
-        xp_awarded: a.xpAwarded || false
-      }))
-    ];
+        const { error: upsertProgError } = await supabaseAdmin
+          .from('student_progresses')
+          .upsert(progressesToUpsert);
+        if (upsertProgError) throw upsertProgError;
+      }
+    };
 
-    const incomingAchIds = combinedAchievements.map((a: any) => a.id).filter(Boolean);
+    const syncAchievements = async () => {
+      const combinedAchievements = [
+        ...(achievementRecords.attained || []).map((a: any) => ({
+          id: a.id || crypto.randomUUID(),
+          student_id: studentId,
+          type: 'certificate',
+          title: a.title || '',
+          date: a.date || null,
+          xp_awarded: a.xpAwarded || false
+        })),
+        ...(achievementRecords.awards || []).map((a: any) => ({
+          id: a.id || crypto.randomUUID(),
+          student_id: studentId,
+          type: 'award',
+          title: a.title || '',
+          date: a.date || null,
+          xp_awarded: a.xpAwarded || false
+        }))
+      ];
 
-    // 먼저 삭제 처리
-    if (incomingAchIds.length > 0) {
-      const { error: deleteAchError } = await supabaseAdmin
-        .from('student_achievements')
-        .delete()
-        .eq('student_id', studentId)
-        .not('id', 'in', `(${incomingAchIds.map((id: string) => `'${id}'`).join(',')})`);
-      if (deleteAchError) throw deleteAchError;
-    } else {
-      const { error: deleteAchAllError } = await supabaseAdmin
-        .from('student_achievements')
-        .delete()
-        .eq('student_id', studentId);
-      if (deleteAchAllError) throw deleteAchAllError;
-    }
+      const incomingAchIds = combinedAchievements.map((a: any) => a.id).filter(Boolean);
 
-    // upsert 실행
-    if (combinedAchievements.length > 0) {
-      const { error: upsertAchError } = await supabaseAdmin
-        .from('student_achievements')
-        .upsert(combinedAchievements);
-      if (upsertAchError) throw upsertAchError;
-    }
+      if (incomingAchIds.length > 0) {
+        const { error: deleteAchError } = await supabaseAdmin
+          .from('student_achievements')
+          .delete()
+          .eq('student_id', studentId)
+          .not('id', 'in', `(${incomingAchIds.map((id: string) => `'${id}'`).join(',')})`);
+        if (deleteAchError) throw deleteAchError;
+      } else {
+        const { error: deleteAchAllError } = await supabaseAdmin
+          .from('student_achievements')
+          .delete()
+          .eq('student_id', studentId);
+        if (deleteAchAllError) throw deleteAchAllError;
+      }
 
-    // 4) students 테이블 컬럼 갱신
-    const { error: updateStudentError } = await supabaseAdmin
-      .from('students')
-      .update({
-        total_xp: (progressData.total_xp || 0) + totalXpBonus,
-        main_subject: main_subject,
-        sub_subject: sub_subject
-      })
-      .eq('user_id', studentId);
+      if (combinedAchievements.length > 0) {
+        const { error: upsertAchError } = await supabaseAdmin
+          .from('student_achievements')
+          .upsert(combinedAchievements);
+        if (upsertAchError) throw upsertAchError;
+      }
+    };
 
-    if (updateStudentError) {
-      throw updateStudentError;
-    }
+    const updateStudentSummary = async () => {
+      const { error: updateStudentError } = await supabaseAdmin
+        .from('students')
+        .update({
+          total_xp: (progressData.total_xp || 0) + totalXpBonus,
+          main_subject: main_subject,
+          sub_subject: sub_subject
+        })
+        .eq('user_id', studentId);
 
-    // 캐시 갱신
-    revalidatePath('/dashboard/teacher', 'layout');
-    revalidatePath('/dashboard/student', 'layout');
+      if (updateStudentError) {
+        throw updateStudentError;
+      }
+    };
+
+    await Promise.all([syncProgresses(), syncAchievements(), updateStudentSummary()]);
 
     return { success: true };
   } catch (error: any) {

@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { supabase } from '@/lib/supabase';
 import { AttendanceStatus } from '../components/types';
 import { useToast } from '@/hooks/use-toast';
 import { AttendanceRecord } from '../components/attendance-calendar/types';
@@ -10,11 +9,44 @@ import {
     getDailyAttendance 
 } from '@/lib/actions';
 
+// 연도별 공휴일 전역 캐시 (세션 내 중복 요청 방지)
+const holidayCache = new Map<number, Record<string, string>>();
+const holidayInFlight = new Map<number, Promise<Record<string, string>>>();
+
+async function fetchHolidaysCached(year: number): Promise<Record<string, string>> {
+    const cached = holidayCache.get(year);
+    if (cached) return cached;
+
+    const existing = holidayInFlight.get(year);
+    if (existing) return existing;
+
+    const promise = (async () => {
+        try {
+            const res = await fetch(`/api/holidays?year=${year}`);
+            if (res.ok) {
+                const data = await res.json();
+                const holidays = data.holidays || {};
+                holidayCache.set(year, holidays);
+                return holidays;
+            }
+        } catch (e) {
+            console.error('Failed to load holidays:', e);
+        } finally {
+            holidayInFlight.delete(year);
+        }
+        return {};
+    })();
+
+    holidayInFlight.set(year, promise);
+    return promise;
+}
+
 export function useAttendanceCalendar(
     studentId: string, 
     teacherId?: string | null, 
     onRefresh?: () => void,
-    refreshTrigger: number = 0
+    refreshTrigger: number = 0,
+    enabled: boolean = true
 ) {
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const [attendanceRecords, setAttendanceRecords] = useState<Record<string, AttendanceRecord[]>>({});
@@ -79,26 +111,22 @@ export function useAttendanceCalendar(
     }, [studentId, currentMonth, teacherId]);
 
     useEffect(() => {
-        loadMonthlyAttendance();
-    }, [loadMonthlyAttendance, refreshTrigger]);
+        if (!enabled) return;
+        loadMonthlyAttendance(true);
+    }, [enabled, loadMonthlyAttendance, refreshTrigger]);
 
     const loadHolidays = useCallback(async (year: number) => {
-        try {
-            const res = await fetch(`/api/holidays?year=${year}`);
-            if (res.ok) {
-                const data = await res.json();
-                if (data.holidays) {
-                    setHolidays(prev => ({ ...prev, ...data.holidays }));
-                }
-            }
-        } catch (e) {
-            console.error('Failed to load holidays:', e);
+        const data = await fetchHolidaysCached(year);
+        if (Object.keys(data).length > 0) {
+            setHolidays(prev => ({ ...prev, ...data }));
         }
     }, []);
 
+    const currentYear = currentMonth.getFullYear();
     useEffect(() => {
-        loadHolidays(currentMonth.getFullYear());
-    }, [currentMonth.getFullYear(), loadHolidays]);
+        if (!enabled) return;
+        loadHolidays(currentYear);
+    }, [enabled, currentYear, loadHolidays]);
 
     const handleSaveDay = async (targetTeacherId?: string | null) => {
         if (!editingDay) return;

@@ -185,22 +185,16 @@ export async function saveTuitionPayment(data: {
             yearlyGroups[year].push(item);
         });
 
-        // 2. 학생의 기존 연도별 레코드 연도 조회 (전부 삭제된 연도 대응)
-        const { data: existingRecords } = await supabaseAdmin
-            .from('tuition_annual_records')
-            .select('year')
-            .eq('student_id', data.student_id);
-        
-        const existingYears = existingRecords?.map((r: any) => r.year) || [];
-        
-        // 처리해야 할 모든 연도 목록 (합집합)
-        const allYears = Array.from(new Set([
-            ...existingYears,
-            ...Object.keys(yearlyGroups).map(Number)
-        ]));
-
-        // 3. 학생의 기본 수강료 및 스케줄 조회
-        const [{ data: student }, { data: scheduleRows }] = await Promise.all([
+        // 2. 학생의 기존 연도별 레코드 전체 조회 + 기본 수강료/스케줄 조회를 병렬 실행
+        const [
+            { data: existingRecords },
+            { data: student },
+            { data: scheduleRows }
+        ] = await Promise.all([
+            supabaseAdmin
+                .from('tuition_annual_records')
+                .select('*')
+                .eq('student_id', data.student_id),
             supabaseAdmin
                 .from('students')
                 .select('tuition_fee, enrollment_start_date')
@@ -211,20 +205,25 @@ export async function saveTuitionPayment(data: {
                 .select('student_id, day_of_week, start_time, end_time')
                 .eq('student_id', data.student_id)
         ]);
+
+        const existingRecordMap = new Map<number, any>(
+            (existingRecords || []).map((r: any) => [r.year, r])
+        );
+        const existingYears = (existingRecords || []).map((r: any) => r.year);
+
+        // 처리해야 할 모든 연도 목록 (합집합)
+        const allYears = Array.from(new Set([
+            ...existingYears,
+            ...Object.keys(yearlyGroups).map(Number)
+        ]));
+
         const standardFee = student?.tuition_fee || 0;
         const studentSchedule = buildScheduleMap(scheduleRows).get(data.student_id) || {};
 
-        // 4. 각 연도별로 DB 업데이트
+        // 4. 각 연도별로 DB 업데이트 (기존 레코드 재조회 생략)
         const updatePromises = allYears.map(async (year) => {
             const itemsInYear = yearlyGroups[year] || [];
-
-            // 기존 연도별 레코드 로드
-            const { data: existingRecord } = await supabaseAdmin
-                .from('tuition_annual_records')
-                .select('*')
-                .eq('student_id', data.student_id)
-                .eq('year', year)
-                .maybeSingle();
+            const existingRecord = existingRecordMap.get(year);
 
             // 이번에 전달된 내역도 없고, 기존 레코드도 없는 연도라면 패스
             if (itemsInYear.length === 0 && !existingRecord) {
@@ -299,8 +298,6 @@ export async function saveTuitionPayment(data: {
 
         if (errors.length > 0) throw new Error('데이터 저장 중 오류가 발생했습니다.');
 
-        revalidatePath('/dashboard/admin/payments');
-        revalidatePath('/dashboard/teacher/payments');
         return { success: true };
     } catch (error: any) {
         console.error('Save annual tuition error:', error);

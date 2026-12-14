@@ -41,7 +41,9 @@ export async function getCommunityPosts(page: number = 1, limit: number = 10, se
     }
   }
 
-  // 1. 일반 게시글 수 가져오기 (관리자 글 제외)
+  // 1, 2, 3단계(게시글 수, 관리자 고정글, 일반 게시글 목록)를 병렬 실행
+  const offset = (page - 1) * limit;
+
   let countQuery = supabaseAdmin
     .from('community_posts')
     .select('id, users!inner(name, role)', { count: 'exact', head: true })
@@ -52,28 +54,6 @@ export async function getCommunityPosts(page: number = 1, limit: number = 10, se
     countQuery = countQuery.or(orFilter);
   }
 
-  const { count: totalCount } = await countQuery;
-
-  const totalPages = Math.ceil((totalCount || 0) / limit);
-  const offset = (page - 1) * limit;
-
-  // 2. 관리자 고정 게시글 가져오기 (첫 페이지일 때만)
-  let pinnedPosts: any[] = [];
-  if (page === 1) {
-    const { data: adminPosts } = await supabaseAdmin
-      .from('community_posts')
-      .select(`
-        id, title, content, images, user_id, created_at, show_on_main,
-        users!inner (name, role, profile_image_url)
-      `)
-      .eq('is_deleted', false)
-      .eq('users.role', 'admin')
-      .order('created_at', { ascending: false });
-    
-    if (adminPosts) pinnedPosts = adminPosts;
-  }
-
-  // 3. 일반 게시글 가져오기 (페이지네이션 적용, 관리자 글 제외)
   let postsQuery = supabaseAdmin
     .from('community_posts')
     .select(`
@@ -87,9 +67,28 @@ export async function getCommunityPosts(page: number = 1, limit: number = 10, se
     postsQuery = postsQuery.or(orFilter);
   }
 
-  const { data: normalPosts, error } = await postsQuery
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+  const [countRes, adminPostsRes, normalPostsRes] = await Promise.all([
+    countQuery,
+    page === 1
+      ? supabaseAdmin
+          .from('community_posts')
+          .select(`
+            id, title, content, images, user_id, created_at, show_on_main,
+            users!inner (name, role, profile_image_url)
+          `)
+          .eq('is_deleted', false)
+          .eq('users.role', 'admin')
+          .order('created_at', { ascending: false })
+      : Promise.resolve({ data: [] as any[], error: null }),
+    postsQuery
+      .order('created_at', { ascending: false })
+      .range(offset, offset + limit - 1)
+  ]);
+
+  const totalCount = countRes.count;
+  const totalPages = Math.ceil((totalCount || 0) / limit);
+  const pinnedPosts = adminPostsRes.data || [];
+  const { data: normalPosts, error } = normalPostsRes;
 
   if (error) {
     console.error('Error fetching posts:', error);
@@ -99,13 +98,15 @@ export async function getCommunityPosts(page: number = 1, limit: number = 10, se
   // 첫 페이지인 경우 고정 게시글과 합침
   const allPosts = page === 1 ? [...pinnedPosts, ...(normalPosts || [])] : (normalPosts || []);
 
-  // 모든 게시글의 댓글 수를 한 번에 가져오기
+  // 모든 게시글의 댓글 수를 한 번에 가져오기 (게시글이 없으면 쿼리 생략)
   const postIds = allPosts.map((post: any) => post.id);
-  const { data: commentCounts } = await supabaseAdmin
-    .from('community_comments')
-    .select('post_id')
-    .in('post_id', postIds)
-    .eq('is_deleted', false);
+  const { data: commentCounts } = postIds.length > 0
+    ? await supabaseAdmin
+        .from('community_comments')
+        .select('post_id')
+        .in('post_id', postIds)
+        .eq('is_deleted', false)
+    : { data: [] as any[] };
 
   // 댓글 수를 게시글 ID별로 그룹화
   const commentCountMap = commentCounts?.reduce((acc: any, comment: any) => {

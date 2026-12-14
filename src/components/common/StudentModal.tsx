@@ -101,6 +101,31 @@ const formatAmount = (value: string | number): string => {
     return Number(num).toLocaleString();
 };
 
+// 커리큘럼 마스터 목록 세션 캐시 (모달이 열릴 때 1회만 조회)
+let cachedCurriculums: any[] | null = null;
+let curriculumsInFlight: Promise<any[]> | null = null;
+
+async function fetchCurriculumsCached(): Promise<any[]> {
+    if (cachedCurriculums) return cachedCurriculums;
+    if (curriculumsInFlight) return curriculumsInFlight;
+
+    curriculumsInFlight = (async () => {
+        try {
+            const result = await getCurriculums();
+            if (result.success) {
+                const list = result.data || [];
+                cachedCurriculums = list;
+                return list;
+            }
+        } finally {
+            curriculumsInFlight = null;
+        }
+        return [];
+    })();
+
+    return curriculumsInFlight;
+}
+
 export default function StudentModal({ mode, student, isOpen, onClose, onSave, triggerText, teachers = [], currentUserId, academies = ["코딩메이커", "광양코딩"] }: StudentModalProps) {
     const { toast } = useToast();
     const defaultTeacherId = currentUserId || (teachers.length === 1 ? teachers[0].id : "");
@@ -131,8 +156,12 @@ export default function StudentModal({ mode, student, isOpen, onClose, onSave, t
         is_special_education: false
     });
 
-    const [curriculums, setCurriculums] = useState<any[]>([]);
-    const [categories, setCategories] = useState<string[]>([]);
+    const [curriculums, setCurriculums] = useState<any[]>(() => cachedCurriculums || []);
+    const [categories, setCategories] = useState<string[]>(() => {
+        if (!cachedCurriculums) return [];
+        const uniqueCategories = Array.from(new Set(cachedCurriculums.map((c: any) => c.category))).filter(Boolean) as string[];
+        return [...uniqueCategories, "기타"];
+    });
     const [subjectsForCategory, setSubjectsForCategory] = useState<string[]>([]);
 
     const isControlled = isOpen !== undefined;
@@ -140,16 +169,19 @@ export default function StudentModal({ mode, student, isOpen, onClose, onSave, t
     const setDialogOpen = isControlled ? (open: boolean) => !open && onClose?.() : setInternalOpen;
 
     useEffect(() => {
+        if (!dialogOpen || curriculums.length > 0) return;
+        let cancelled = false;
         const fetchCurriculumData = async () => {
-            const result = await getCurriculums();
-            if (result.success) {
-                setCurriculums(result.data || []);
-                const uniqueCategories = Array.from(new Set((result.data || []).map((c: any) => c.category))).filter(Boolean) as string[];
+            const data = await fetchCurriculumsCached();
+            if (!cancelled && data.length > 0) {
+                setCurriculums(data);
+                const uniqueCategories = Array.from(new Set(data.map((c: any) => c.category))).filter(Boolean) as string[];
                 setCategories([...uniqueCategories, "기타"]);
             }
         };
         fetchCurriculumData();
-    }, []);
+        return () => { cancelled = true; };
+    }, [dialogOpen, curriculums.length]);
 
     useEffect(() => {
         if (mode === "edit" && student) {

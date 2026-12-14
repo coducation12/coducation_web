@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import {
     Dialog,
     DialogContent,
@@ -59,14 +59,7 @@ export function AttendanceCalendarModal({
         prevMonth,
         openTodayDetail,
         refresh
-    } = useAttendanceCalendar(studentId, teacherId, onRefresh, refreshTrigger);
-
-    // 모달이 열릴 때마다 데이터를 최신으로 새로고침
-    useEffect(() => {
-        if (open) {
-            refresh();
-        }
-    }, [open, refresh]);
+    } = useAttendanceCalendar(studentId, teacherId, onRefresh, refreshTrigger, mode === 'calendar' && open);
 
     const onEditDay = useCallback((dateStr: string, record?: AttendanceRecord) => {
         setEditingDay(record || { 
@@ -99,7 +92,7 @@ export function AttendanceCalendarModal({
                     studentId={studentId}
                     studentName={studentName}
                     teacherId={teacherId}
-                    onRefresh={refresh}
+                    onRefresh={onRefresh || refresh}
                 />
             </>
         );

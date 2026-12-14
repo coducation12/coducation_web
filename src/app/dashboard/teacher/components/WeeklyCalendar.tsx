@@ -29,30 +29,36 @@ interface WeeklyCalendarProps {
   currentDate: Date;
   teacherId?: string;
   refreshTrigger?: number;
+  studentsByDay?: { [key: string]: Student[] };
 }
 
-export function WeeklyCalendar({ currentDate, teacherId, refreshTrigger = 0 }: WeeklyCalendarProps) {
-  const weekDates = useMemo(() => getWeekDates(currentDate), [currentDate]);
+export function WeeklyCalendar({ currentDate, teacherId, refreshTrigger = 0, studentsByDay: externalStudentsByDay }: WeeklyCalendarProps) {
+  const weekStartStr = useMemo(() => {
+    const start = new Date(currentDate);
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - start.getDay());
+    return start.toLocaleDateString('en-CA');
+  }, [currentDate]);
+  const weekDates = useMemo(() => getWeekDates(currentDate), [weekStartStr]);
   const today = useMemo(() => {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
     return d;
   }, []);
 
-  const [studentsByDay, setStudentsByDay] = useState<{ [key: string]: Student[] }>({});
-  const [isLoading, setIsLoading] = useState(true);
+  const [fetchedStudentsByDay, setFetchedStudentsByDay] = useState<{ [key: string]: Student[] }>({});
+  const studentsByDay = externalStudentsByDay ?? fetchedStudentsByDay;
 
-  // 1주일치 전체 출결 데이터를 1회의 배치 API 호출로 최적화 로드
+  // 부모에서 주간 데이터를 내려주면 중복 API 호출 생략 (단독 사용 시에만 폴백 조회)
   useEffect(() => {
+    if (externalStudentsByDay !== undefined) return;
     const fetchStudentsByDay = async () => {
-      setIsLoading(true);
       const studentsData = await getWeeklyAttendanceData(weekDates, teacherId);
-      setStudentsByDay(studentsData);
-      setIsLoading(false);
+      setFetchedStudentsByDay(studentsData);
     };
 
     fetchStudentsByDay();
-  }, [weekDates, teacherId, refreshTrigger]);
+  }, [externalStudentsByDay, weekDates, teacherId, refreshTrigger]);
 
   // 모바일에서는 일요일 제외 (월~토만 표시)
   const mobileWeekDates = useMemo(() => weekDates.filter((_, index) => index !== 0), [weekDates]);

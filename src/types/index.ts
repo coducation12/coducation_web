@@ -13,6 +13,7 @@ export interface User {
   assigned_teacher_id?: string;
   status: string;
   can_manage_all_payments?: boolean;
+  can_manage_payroll?: boolean;
   created_at: string;
 }
 

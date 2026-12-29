@@ -1119,16 +1119,33 @@ export async function getAllTeachersForAdmin() {
       return { success: false, error: '관리자만 접근 가능합니다.' };
     }
 
-    const { data, error } = await supabaseAdmin
+    let { data, error } = await supabaseAdmin
       .from('users')
       .select(`
           id, name, email, phone, username, created_at, profile_image_url,
           can_manage_all_payments,
+          can_manage_payroll,
           teachers (
               bio, certs, career, subject, position, label_color
           )
       `)
       .eq('role', 'teacher');
+
+    // DB 마이그레이션(can_manage_payroll) 적용 전에도 강사 목록이 깨지지 않도록 안전 폴백
+    if (error && String(error.message || '').includes('can_manage_payroll')) {
+      const fallback = await supabaseAdmin
+        .from('users')
+        .select(`
+            id, name, email, phone, username, created_at, profile_image_url,
+            can_manage_all_payments,
+            teachers (
+                bio, certs, career, subject, position, label_color
+            )
+        `)
+        .eq('role', 'teacher');
+      data = fallback.data as any;
+      error = fallback.error;
+    }
 
     if (error) throw error;
 
@@ -1146,7 +1163,8 @@ export async function getAllTeachersForAdmin() {
         createdAt: teacher.created_at,
         image: teacher.profile_image_url || '',
         labelColor: t?.label_color || '#00fff7',
-        canManageAllPayments: teacher.can_manage_all_payments || false
+        canManageAllPayments: teacher.can_manage_all_payments || false,
+        canManagePayroll: teacher.can_manage_payroll || false
       };
     });
 
@@ -2631,6 +2649,33 @@ export async function toggleTeacherTuitionPermission(teacherId: string, canManag
     return { success: true };
   } catch (error) {
     console.error('수납 관리 권한 변경 오류:', error);
+    return { success: false, error: '권한 변경 중 오류가 발생했습니다.' };
+  }
+}
+
+// 강사 급여 관리 권한 토글 서버 액션
+export async function toggleTeacherPayrollPermission(teacherId: string, canManage: boolean) {
+  try {
+    const cookieStore = await cookies();
+    const currentUserRole = cookieStore.get('user_role')?.value;
+
+    if (currentUserRole !== 'admin') {
+      return { success: false, error: '관리자만 권한을 변경할 수 있습니다.' };
+    }
+
+    const { error } = await supabaseAdmin
+      .from('users')
+      .update({ can_manage_payroll: canManage })
+      .eq('id', teacherId);
+
+    if (error) {
+      console.error('급여 관리 권한 변경 실패:', error);
+      return { success: false, error: '권한 변경에 실패했습니다. (DB에 can_manage_payroll 컬럼이 적용되었는지 확인해주세요.)' };
+    }
+
+    return { success: true };
+  } catch (error) {
+    console.error('급여 관리 권한 변경 오류:', error);
     return { success: false, error: '권한 변경 중 오류가 발생했습니다.' };
   }
 }

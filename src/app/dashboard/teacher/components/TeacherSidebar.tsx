@@ -3,7 +3,7 @@ import React, { useState, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { LayoutDashboard, Keyboard, Users, Menu, LogOut, GraduationCap, User, CalendarDays, MessageSquare, CreditCard, Monitor } from "lucide-react";
+import { LayoutDashboard, Keyboard, Users, Menu, LogOut, GraduationCap, User, CalendarDays, MessageSquare, CreditCard, Monitor, Wallet } from "lucide-react";
 import { Sheet, SheetContent, SheetTrigger, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { logout } from "@/lib/actions";
@@ -11,7 +11,7 @@ import { getCurrentUserClient } from "@/lib/client-auth";
 import { supabase } from "@/lib/supabase";
 import { usePCStatus } from "@/hooks/use-pc-status";
 
-const navItems = [
+const baseNavItems = [
   { href: "/dashboard/teacher", label: "대시보드", icon: <LayoutDashboard className="w-5 h-5" /> },
   { href: "/dashboard/teacher/students", label: "학생관리", icon: <GraduationCap className="w-5 h-5" /> },
   { href: "/dashboard/teacher/payments", label: "수납관리", icon: <CreditCard className="w-5 h-5" /> },
@@ -21,16 +21,34 @@ const navItems = [
   { href: "/dashboard/teacher/community", label: "커뮤니티", icon: <Users className="w-5 h-5" /> },
 ];
 
-export function TeacherSidebar({ initialUserName }: { initialUserName?: string } = {}) {
+export function TeacherSidebar({
+  initialUserName,
+  canManagePayroll: initialCanManagePayroll,
+}: {
+  initialUserName?: string;
+  canManagePayroll?: boolean;
+} = {}) {
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [userName, setUserName] = useState<string>(initialUserName || "");
+  const [canManagePayroll, setCanManagePayroll] = useState<boolean>(!!initialCanManagePayroll);
   const [pendingCount, setPendingCount] = useState(0);
   const { faultyCount } = usePCStatus();
 
+  const navItems = React.useMemo(() => {
+    if (!canManagePayroll) return baseNavItems;
+    const list = [...baseNavItems];
+    list.splice(3, 0, {
+      href: "/dashboard/teacher/payroll",
+      label: "급여관리",
+      icon: <Wallet className="w-5 h-5" />,
+    });
+    return list;
+  }, [canManagePayroll]);
+
   useEffect(() => {
-    if (!initialUserName) {
+    if (!initialUserName || initialCanManagePayroll === undefined) {
       fetchUserInfo();
     }
     fetchPendingCount();
@@ -79,9 +97,9 @@ export function TeacherSidebar({ initialUserName }: { initialUserName?: string }
 
       if (user && user.name) {
         setUserName(user.name);
-        console.log('Set userName to:', user.name);
-      } else {
-        console.log('No user name found');
+        if (initialCanManagePayroll === undefined) {
+          setCanManagePayroll(!!(user as any).can_manage_payroll || user.role === 'admin');
+        }
       }
     } catch (error) {
       console.error('사용자 정보 조회 실패:', error);

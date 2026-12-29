@@ -7,11 +7,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/lib/supabase";
 import { toast } from "@/hooks/use-toast";
-import { User, Save, Lock, Plus, X } from "lucide-react";
+import { User, Save, Lock, Plus, X, Wallet } from "lucide-react";
 import ImageUpload from "@/components/ui/image-upload";
 import { updateMyTeacherProfile, updateUserPassword } from "@/lib/actions";
+import { MyPayslipsTab } from "@/components/admin/payroll/MyPayslipsTab";
 
 interface Certificate {
   name: string;
@@ -256,7 +258,34 @@ export default function TeacherProfileClient({ user, initialTeacherData }: Teach
 
   return (
     <div className="p-6 space-y-6 pt-16 lg:pt-2 h-screen overflow-y-auto scrollbar-hide">
-      <h1 className="text-3xl font-bold text-cyan-100 drop-shadow-[0_0_6px_#00fff7]">내 정보 수정</h1>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <h1 className="text-3xl font-bold text-cyan-100 drop-shadow-[0_0_6px_#00fff7]">내 정보</h1>
+      </div>
+
+      <Tabs defaultValue="profile" className="w-full space-y-6">
+        <TabsList className="bg-cyan-900/20 border border-cyan-500/20 p-1 h-10">
+          <TabsTrigger
+            value="profile"
+            className="data-[state=active]:bg-cyan-500/20 data-[state=active]:text-cyan-100 gap-1.5 text-xs sm:text-sm"
+          >
+            <User className="w-4 h-4" /> 내 프로필 정보
+          </TabsTrigger>
+          <TabsTrigger
+            value="payslips"
+            className="data-[state=active]:bg-cyan-500/20 data-[state=active]:text-cyan-100 gap-1.5 text-xs sm:text-sm"
+          >
+            <Wallet className="w-4 h-4" /> 급여 명세서
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="payslips" className="mt-0">
+          <MyPayslipsTab
+            teacherName={formData.name || user.name}
+            teacherPosition={formData.position || '강사'}
+          />
+        </TabsContent>
+
+        <TabsContent value="profile" className="mt-0">
 
       <div className="grid gap-6">
         {/* 기본 정보 + 비밀번호 변경 통합 카드 */}
@@ -544,6 +573,8 @@ export default function TeacherProfileClient({ user, initialTeacherData }: Teach
           </Button>
         </div>
       </div>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

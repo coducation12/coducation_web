@@ -21,7 +21,10 @@ export default async function CommunityLayout({
   if (user.role === "teacher") {
     return (
       <div className="flex h-screen bg-gradient-to-br from-[#0a1837] via-[#0a1a2f] to-[#0a1837]">
-        <TeacherSidebar initialUserName={user.name} />
+        <TeacherSidebar
+          initialUserName={user.name}
+          canManagePayroll={!!user.can_manage_payroll}
+        />
         <main className="flex-1 overflow-hidden">
           {children}
         </main>

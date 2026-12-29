@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
-import { LayoutDashboard, Users, Menu, LogOut, GraduationCap, User, CalendarDays, UserCheck, Settings, MessageSquare, Home, CreditCard, Monitor, Library } from "lucide-react";
+import { LayoutDashboard, Users, Menu, LogOut, GraduationCap, User, CalendarDays, UserCheck, Settings, MessageSquare, Home, CreditCard, Monitor, Library, Wallet } from "lucide-react";
 import Image from "next/image";
 import { Sheet, SheetContent, SheetTrigger, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ const navItems = [
   { href: "/dashboard/admin/students", label: "학생관리", icon: <GraduationCap className="w-5 h-5" /> },
   { href: "/dashboard/admin/teachers", label: "강사관리", icon: <UserCheck className="w-5 h-5" /> },
   { href: "/dashboard/admin/payments", label: "수납관리", icon: <CreditCard className="w-5 h-5" /> },
+  { href: "/dashboard/admin/payroll", label: "급여관리", icon: <Wallet className="w-5 h-5" /> },
   { href: "/dashboard/admin/pc-management", label: "PC 관리", icon: <Monitor className="w-5 h-5" /> },
   { href: "/dashboard/admin/timetable", label: "학원시간표", icon: <CalendarDays className="w-5 h-5" /> },
   { href: "/dashboard/admin/subjects", label: "과목 관리", icon: <Library className="w-5 h-5" /> },

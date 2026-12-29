@@ -10,7 +10,7 @@ import Image from "next/image";
 import { supabase } from "@/lib/supabase";
 import AddTeacherModal from "./components/AddTeacherModal";
 import EditTeacherModal from "./components/EditTeacherModal";
-import { deleteTeacher, updateTeacherLabelColor, toggleTeacherTuitionPermission, getAllTeachersForAdmin } from "@/lib/actions";
+import { deleteTeacher, updateTeacherLabelColor, toggleTeacherTuitionPermission, toggleTeacherPayrollPermission, getAllTeachersForAdmin } from "@/lib/actions";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DashboardPageWrapper } from "@/components/common/DashboardPageWrapper";
 import { useToast } from "@/hooks/use-toast";
@@ -29,6 +29,7 @@ interface Teacher {
     image?: string;
     labelColor?: string;
     canManageAllPayments: boolean;
+    canManagePayroll: boolean;
 }
 
 export default function AdminTeachersPage() {
@@ -213,6 +214,31 @@ export default function AdminTeachersPage() {
         }
     };
 
+    const handlePayrollPermissionToggle = async (teacherId: string, checked: boolean) => {
+        try {
+            const result = await toggleTeacherPayrollPermission(teacherId, checked);
+            if (result.success) {
+                setTeachers(prev => prev.map(t => t.id === teacherId ? { ...t, canManagePayroll: checked } : t));
+                toast({
+                    title: "권한 변경 완료",
+                    description: `급여 관리 권한이 ${checked ? '부여' : '해제'}되었습니다.`,
+                });
+            } else {
+                toast({
+                    title: "권한 변경 실패",
+                    description: result.error || "권한 변경 중 오류가 발생했습니다.",
+                    variant: "destructive",
+                });
+            }
+        } catch (error) {
+            toast({
+                title: "오류 발생",
+                description: "권한 변경 중 오류가 발생했습니다.",
+                variant: "destructive",
+            });
+        }
+    };
+
     if (loading) {
         return (
             <DashboardPageWrapper>
@@ -260,12 +286,13 @@ export default function AdminTeachersPage() {
                                     </TableHead>
                                     <TableHead className="text-cyan-200 text-center whitespace-nowrap">담당 과목</TableHead>
                                     <TableHead className="text-cyan-200 text-center whitespace-nowrap">수납 관리자</TableHead>
+                                    <TableHead className="text-cyan-200 text-center whitespace-nowrap">급여 관리자</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {getSortedTeachers(teachers).length === 0 ? (
                                     <TableRow>
-                                        <TableCell colSpan={8} className="text-center text-cyan-200 py-12">
+                                        <TableCell colSpan={9} className="text-center text-cyan-200 py-12">
                                             등록된 강사가 없습니다.
                                         </TableCell>
                                     </TableRow>
@@ -328,6 +355,16 @@ export default function AdminTeachersPage() {
                                                         onCheckedChange={(checked) => handleTuitionPermissionToggle(teacher.id, !!checked)}
                                                         onClick={(e) => e.stopPropagation()}
                                                         className="h-4 w-4 sm:h-5 sm:w-5 border-cyan-500/50 data-[state=checked]:bg-cyan-600 data-[state=checked]:text-white"
+                                                    />
+                                                </div>
+                                            </TableCell>
+                                            <TableCell className="py-2 sm:py-4">
+                                                <div className="flex justify-center items-center">
+                                                    <Checkbox
+                                                        checked={teacher.canManagePayroll}
+                                                        onCheckedChange={(checked) => handlePayrollPermissionToggle(teacher.id, !!checked)}
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        className="h-4 w-4 sm:h-5 sm:w-5 border-cyan-500/50 data-[state=checked]:bg-emerald-600 data-[state=checked]:text-white"
                                                     />
                                                 </div>
                                             </TableCell>

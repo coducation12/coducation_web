@@ -24,6 +24,7 @@ export default async function CommunityLayout({
         <TeacherSidebar
           initialUserName={user.name}
           canManagePayroll={!!user.can_manage_payroll}
+          canManageTeachers={!!user.can_manage_teachers}
         />
         <main className="flex-1 overflow-hidden">
           {children}

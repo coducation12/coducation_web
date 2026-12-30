@@ -1108,15 +1108,38 @@ export const getTeachersAndAcademies = cache(async () => {
   }
 });
 
-// 관리자용 전체 강사 목록 조회 (보안 강화 및 RLS 우회용)
+// 관리자 또는 지정된 '강사 관리자'(can_manage_teachers) 접근 권한 검증 헬퍼
+async function verifyTeacherManagerAccess(): Promise<{ ok: boolean; isAdmin: boolean; userId?: string }> {
+  const cookieStore = await cookies();
+  const userId = cookieStore.get('user_id')?.value;
+  const userRole = cookieStore.get('user_role')?.value;
+
+  if (!userId || !userRole) {
+    return { ok: false, isAdmin: false };
+  }
+  if (userRole === 'admin') {
+    return { ok: true, isAdmin: true, userId };
+  }
+  if (userRole === 'teacher') {
+    const { data, error } = await supabaseAdmin
+      .from('users')
+      .select('can_manage_teachers')
+      .eq('id', userId)
+      .single();
+    if (!error && data?.can_manage_teachers) {
+      return { ok: true, isAdmin: false, userId };
+    }
+  }
+  return { ok: false, isAdmin: false };
+}
+
+// 관리자 및 지정된 강사 관리자용 전체 강사 목록 조회 (보안 강화 및 RLS 우회용)
 export async function getAllTeachersForAdmin() {
   try {
-    const cookieStore = await cookies();
-    const currentUserRole = cookieStore.get('user_role')?.value;
+    const access = await verifyTeacherManagerAccess();
 
-    // 관리자 권한 확인
-    if (currentUserRole !== 'admin') {
-      return { success: false, error: '관리자만 접근 가능합니다.' };
+    if (!access.ok) {
+      return { success: false, error: '강사 관리 권한이 없습니다.' };
     }
 
     let { data, error } = await supabaseAdmin
@@ -1125,15 +1148,32 @@ export async function getAllTeachersForAdmin() {
           id, name, email, phone, username, created_at, profile_image_url,
           can_manage_all_payments,
           can_manage_payroll,
+          can_manage_teachers,
           teachers (
               bio, certs, career, subject, position, label_color
           )
       `)
       .eq('role', 'teacher');
 
-    // DB 마이그레이션(can_manage_payroll) 적용 전에도 강사 목록이 깨지지 않도록 안전 폴백
+    // DB 마이그레이션(can_manage_teachers / can_manage_payroll) 적용 전에도 목록이 깨지지 않도록 단계별 안전 폴백
+    if (error && String(error.message || '').includes('can_manage_teachers')) {
+      const fallback1 = await supabaseAdmin
+        .from('users')
+        .select(`
+            id, name, email, phone, username, created_at, profile_image_url,
+            can_manage_all_payments,
+            can_manage_payroll,
+            teachers (
+                bio, certs, career, subject, position, label_color
+            )
+        `)
+        .eq('role', 'teacher');
+      data = fallback1.data as any;
+      error = fallback1.error;
+    }
+
     if (error && String(error.message || '').includes('can_manage_payroll')) {
-      const fallback = await supabaseAdmin
+      const fallback2 = await supabaseAdmin
         .from('users')
         .select(`
             id, name, email, phone, username, created_at, profile_image_url,
@@ -1143,8 +1183,8 @@ export async function getAllTeachersForAdmin() {
             )
         `)
         .eq('role', 'teacher');
-      data = fallback.data as any;
-      error = fallback.error;
+      data = fallback2.data as any;
+      error = fallback2.error;
     }
 
     if (error) throw error;
@@ -1164,7 +1204,8 @@ export async function getAllTeachersForAdmin() {
         image: teacher.profile_image_url || '',
         labelColor: t?.label_color || '#00fff7',
         canManageAllPayments: teacher.can_manage_all_payments || false,
-        canManagePayroll: teacher.can_manage_payroll || false
+        canManagePayroll: teacher.can_manage_payroll || false,
+        canManageTeachers: teacher.can_manage_teachers || false
       };
     });
 
@@ -2288,12 +2329,11 @@ export async function deleteMainCurriculum(curriculumId: string) {
 export async function addTeacher(formData: FormData) {
   try {
     const bcrypt = await import('bcryptjs');
-    // 현재 로그인한 사용자가 관리자인지 확인
-    const cookieStore = await cookies();
-    const currentUserRole = cookieStore.get('user_role')?.value;
+    // 현재 로그인한 사용자가 관리자 또는 지정된 강사 관리자인지 확인
+    const access = await verifyTeacherManagerAccess();
 
-    if (currentUserRole !== 'admin') {
-      return { success: false, error: '관리자만 강사를 추가할 수 있습니다.' };
+    if (!access.ok) {
+      return { success: false, error: '강사 추가 권한이 없습니다.' };
     }
 
     const teacherData = {
@@ -2329,11 +2369,11 @@ export async function addTeacher(formData: FormData) {
     }
 
     // 중복 검사 (이메일, 전화번호)
-    const { data: existingUser } = await supabase
+    const { data: existingUser } = await supabaseAdmin
       .from('users')
       .select('username, email, phone')
       .or(`username.eq.${teacherData.email},email.eq.${teacherData.email},phone.eq.${teacherData.phone}`)
-      .single();
+      .maybeSingle();
 
     if (existingUser) {
       if (existingUser.username === teacherData.email || existingUser.email === teacherData.email) {
@@ -2425,12 +2465,11 @@ export async function addTeacher(formData: FormData) {
 // 강사 정보 수정 서버 액션
 export async function updateTeacher(formData: FormData) {
   try {
-    // 현재 로그인한 사용자가 관리자인지 확인
-    const cookieStore = await cookies();
-    const currentUserRole = cookieStore.get('user_role')?.value;
+    // 현재 로그인한 사용자가 관리자 또는 지정된 강사 관리자인지 확인
+    const access = await verifyTeacherManagerAccess();
 
-    if (currentUserRole !== 'admin') {
-      return { success: false, error: '관리자만 강사 정보를 수정할 수 있습니다.' };
+    if (!access.ok) {
+      return { success: false, error: '강사 정보 수정 권한이 없습니다.' };
     }
 
     const teacherData = {
@@ -2471,12 +2510,12 @@ export async function updateTeacher(formData: FormData) {
     }
 
     // 중복 검사 (현재 강사를 제외하고 이메일, 전화번호 중복 체크)
-    const { data: existingUser } = await supabase
+    const { data: existingUser } = await supabaseAdmin
       .from('users')
       .select('username, email, phone, id')
       .or(`username.eq.${teacherData.email},email.eq.${teacherData.email},phone.eq.${teacherData.phone}`)
       .neq('id', teacherData.teacherId)
-      .single();
+      .maybeSingle();
 
     if (existingUser) {
       if (existingUser.username === teacherData.email || existingUser.email === teacherData.email) {
@@ -2585,8 +2624,8 @@ export async function updateTeacher(formData: FormData) {
 // 강사 상세 정보 조회 서버 액션
 export async function getTeacherDetails(teacherId: string) {
   try {
-    // teachers 테이블에서 상세 정보 조회
-    const { data: teacherData, error: teacherError } = await supabase
+    // teachers 테이블에서 상세 정보 조회 (RLS 우회)
+    const { data: teacherData, error: teacherError } = await supabaseAdmin
       .from('teachers')
       .select('bio, certs, career, subject, position, label_color')
       .eq('user_id', teacherId)
@@ -2597,7 +2636,7 @@ export async function getTeacherDetails(teacherId: string) {
     }
 
     // users 테이블에서 프로필 이미지 조회
-    const { data: userData, error: userError } = await supabase
+    const { data: userData, error: userError } = await supabaseAdmin
       .from('users')
       .select('profile_image_url')
       .eq('id', teacherId)
@@ -2676,6 +2715,33 @@ export async function toggleTeacherPayrollPermission(teacherId: string, canManag
     return { success: true };
   } catch (error) {
     console.error('급여 관리 권한 변경 오류:', error);
+    return { success: false, error: '권한 변경 중 오류가 발생했습니다.' };
+  }
+}
+
+// 강사 관리(강사관리 페이지 접근/수정) 권한 토글 서버 액션 (최고 관리자만 변경 가능)
+export async function toggleTeacherManagePermission(teacherId: string, canManage: boolean) {
+  try {
+    const cookieStore = await cookies();
+    const currentUserRole = cookieStore.get('user_role')?.value;
+
+    if (currentUserRole !== 'admin') {
+      return { success: false, error: '관리자만 권한을 변경할 수 있습니다.' };
+    }
+
+    const { error } = await supabaseAdmin
+      .from('users')
+      .update({ can_manage_teachers: canManage })
+      .eq('id', teacherId);
+
+    if (error) {
+      console.error('강사 관리 권한 변경 실패:', error);
+      return { success: false, error: '권한 변경에 실패했습니다. (DB에 can_manage_teachers 컬럼 추가 SQL을 실행해주세요.)' };
+    }
+
+    return { success: true };
+  } catch (error) {
+    console.error('강사 관리 권한 변경 오류:', error);
     return { success: false, error: '권한 변경 중 오류가 발생했습니다.' };
   }
 }
@@ -3596,18 +3662,21 @@ export async function rejectNewStudentSignupRequest(requestId: string, rejection
   }
 }
 
-// 강사 삭제 서버 액션 (관리자만 가능)
+// 강사 삭제 서버 액션 (관리자 및 지정된 강사 관리자 가능)
 export async function deleteTeacher(teacherId: string) {
   try {
-    const cookieStore = await cookies();
-    const currentUserRole = cookieStore.get('user_role')?.value;
+    const access = await verifyTeacherManagerAccess();
 
-    if (currentUserRole !== 'admin') {
-      return { success: false, error: '관리자만 강사를 삭제할 수 있습니다.' };
+    if (!access.ok) {
+      return { success: false, error: '강사 삭제 권한이 없습니다.' };
+    }
+
+    if (access.userId === teacherId) {
+      return { success: false, error: '본인 계정은 삭제할 수 없습니다.' };
     }
 
     // 1. 강사 정보 확인
-    const { data: teacher, error: fetchError } = await supabase
+    const { data: teacher, error: fetchError } = await supabaseAdmin
       .from('users')
       .select('id, name')
       .eq('id', teacherId)
@@ -3648,11 +3717,10 @@ export async function deleteTeacher(teacherId: string) {
 // 강사 라벨 색상 업데이트 서버 액션
 export async function updateTeacherLabelColor(teacherId: string, color: string) {
   try {
-    const cookieStore = await cookies();
-    const currentUserRole = cookieStore.get('user_role')?.value;
+    const access = await verifyTeacherManagerAccess();
 
-    if (currentUserRole !== 'admin') {
-      return { success: false, error: '관리자만 색상을 변경할 수 있습니다.' };
+    if (!access.ok) {
+      return { success: false, error: '색상 변경 권한이 없습니다.' };
     }
 
     const { error } = await supabaseAdmin

@@ -3,9 +3,12 @@
 -- Supabase Dashboard → SQL Editor에 그대로 복사하여 실행하세요.
 -- ============================================================================
 
--- 1. 기존 users 테이블에 급여 관리 권한 컬럼 추가
+-- 1. 기존 users 테이블에 급여 관리 / 강사 관리 권한 컬럼 추가
 ALTER TABLE public.users
 ADD COLUMN IF NOT EXISTS can_manage_payroll BOOLEAN DEFAULT false;
+
+ALTER TABLE public.users
+ADD COLUMN IF NOT EXISTS can_manage_teachers BOOLEAN DEFAULT false;
 
 -- 2. 학원 공통 급여 기준표 (인센티브 등급표 · 계산방식 · 4대보험 요율)
 CREATE TABLE IF NOT EXISTS public.payroll_settings (

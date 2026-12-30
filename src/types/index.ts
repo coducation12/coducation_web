@@ -14,6 +14,7 @@ export interface User {
   status: string;
   can_manage_all_payments?: boolean;
   can_manage_payroll?: boolean;
+  can_manage_teachers?: boolean;
   created_at: string;
 }
 

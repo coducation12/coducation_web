@@ -24,6 +24,7 @@ export default async function TeacherLayout({
       <TeacherSidebar
         initialUserName={user.name}
         canManagePayroll={!!user.can_manage_payroll || user.role === "admin"}
+        canManageTeachers={!!user.can_manage_teachers || user.role === "admin"}
       />
       <main className="flex-1 overflow-hidden min-h-0">
         {children}

@@ -3,7 +3,7 @@ import React, { useState, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { LayoutDashboard, Keyboard, Users, Menu, LogOut, GraduationCap, User, CalendarDays, MessageSquare, CreditCard, Monitor, Wallet } from "lucide-react";
+import { LayoutDashboard, Keyboard, Users, Menu, LogOut, GraduationCap, User, UserCheck, CalendarDays, MessageSquare, CreditCard, Monitor, Wallet } from "lucide-react";
 import { Sheet, SheetContent, SheetTrigger, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { logout } from "@/lib/actions";
@@ -24,31 +24,48 @@ const baseNavItems = [
 export function TeacherSidebar({
   initialUserName,
   canManagePayroll: initialCanManagePayroll,
+  canManageTeachers: initialCanManageTeachers,
 }: {
   initialUserName?: string;
   canManagePayroll?: boolean;
+  canManageTeachers?: boolean;
 } = {}) {
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [userName, setUserName] = useState<string>(initialUserName || "");
   const [canManagePayroll, setCanManagePayroll] = useState<boolean>(!!initialCanManagePayroll);
+  const [canManageTeachers, setCanManageTeachers] = useState<boolean>(!!initialCanManageTeachers);
   const [pendingCount, setPendingCount] = useState(0);
   const { faultyCount } = usePCStatus();
 
   const navItems = React.useMemo(() => {
-    if (!canManagePayroll) return baseNavItems;
     const list = [...baseNavItems];
-    list.splice(3, 0, {
-      href: "/dashboard/teacher/payroll",
-      label: "급여관리",
-      icon: <Wallet className="w-5 h-5" />,
-    });
+    if (canManageTeachers) {
+      const studentsIdx = list.findIndex((i) => i.href === "/dashboard/teacher/students");
+      list.splice(studentsIdx + 1, 0, {
+        href: "/dashboard/teacher/teachers",
+        label: "강사관리",
+        icon: <UserCheck className="w-5 h-5" />,
+      });
+    }
+    if (canManagePayroll) {
+      const paymentsIdx = list.findIndex((i) => i.href === "/dashboard/teacher/payments");
+      list.splice(paymentsIdx + 1, 0, {
+        href: "/dashboard/teacher/payroll",
+        label: "급여관리",
+        icon: <Wallet className="w-5 h-5" />,
+      });
+    }
     return list;
-  }, [canManagePayroll]);
+  }, [canManagePayroll, canManageTeachers]);
 
   useEffect(() => {
-    if (!initialUserName || initialCanManagePayroll === undefined) {
+    if (
+      !initialUserName ||
+      initialCanManagePayroll === undefined ||
+      initialCanManageTeachers === undefined
+    ) {
       fetchUserInfo();
     }
     fetchPendingCount();
@@ -99,6 +116,9 @@ export function TeacherSidebar({
         setUserName(user.name);
         if (initialCanManagePayroll === undefined) {
           setCanManagePayroll(!!(user as any).can_manage_payroll || user.role === 'admin');
+        }
+        if (initialCanManageTeachers === undefined) {
+          setCanManageTeachers(!!(user as any).can_manage_teachers || user.role === 'admin');
         }
       }
     } catch (error) {

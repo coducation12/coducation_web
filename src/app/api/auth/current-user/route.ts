@@ -21,7 +21,8 @@ export async function GET(request: NextRequest) {
       phone: user.phone,
       profile_image_url: user.profile_image_url,
       can_manage_all_payments: !!user.can_manage_all_payments,
-      can_manage_payroll: !!user.can_manage_payroll
+      can_manage_payroll: !!user.can_manage_payroll,
+      can_manage_teachers: !!user.can_manage_teachers
     };
 
     return NextResponse.json(filteredUser);

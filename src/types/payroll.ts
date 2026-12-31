@@ -26,8 +26,11 @@ export interface PayrollTaxRates {
   long_term_care: number;         // 장기요양 (건강보험료의 %)
   employment_insurance: number;   // 고용보험 (%)
   employer_accident: number;      // 산재보험 - 사업주 (%)
+  income_tax_rate?: number;       // 근로소득세 기본 원천징수 (%)
   freelance_tax: number;          // 프리랜서 원천징수 (%)
 }
+
+export type PayDayType = 'current' | 'next';
 
 export interface PayrollSettings {
   id: string;
@@ -36,6 +39,8 @@ export interface PayrollSettings {
   unified_unit_fee: number;
   special_student_allowance: number; // 특수교육대상자 1단위(주2회)당 추가 수당 (기본 10,000원)
   base_hourly_wage: number;          // 기본 시급 (기본 10,320원)
+  pay_day_type?: PayDayType;         // 'current'(당월) | 'next'(익월)
+  default_pay_day?: number;          // 1~31 또는 99(말일), 0(미지정)
   grades: PayrollGrade[];
   tax_rates: PayrollTaxRates;
   updated_at?: string;
@@ -54,12 +59,21 @@ export interface DeductionItem {
   amount: number;
 }
 
+export interface ManualInsuranceAmounts {
+  national_pension?: number | null;
+  health_insurance?: number | null;
+  long_term_care?: number | null;
+  employment_insurance?: number | null;
+  employer_total_override?: number | null;
+}
+
 export interface TeacherPayrollConfig {
   teacher_id: string;
   pay_type: PayType;
   salary_base_mode?: SalaryBaseMode;
   weekly_hours?: number;
   hourly_wage_override?: number | null;
+  manual_insurance?: ManualInsuranceAmounts | null;
   hire_date?: string | null;
   grade_id?: string | null;
   base_salary: number;
@@ -116,6 +130,9 @@ export interface TeacherTuitionSnapshot {
 export interface TaxBreakdown {
   taxable_pay: number;
   tax_free_pay: number;
+  is_manual_insurance?: boolean;
+  manual_insurance_overrides?: ManualInsuranceAmounts | null;
+  employer_total_override?: number | null;
   national_pension: number;
   health_insurance: number;
   long_term_care: number;
@@ -211,6 +228,7 @@ export const DEFAULT_PAYROLL_TAX_RATES: PayrollTaxRates = {
   long_term_care: 12.95,
   employment_insurance: 0.9,
   employer_accident: 0.7,
+  income_tax_rate: 0,
   freelance_tax: 3.3,
 };
 
@@ -221,6 +239,8 @@ export const DEFAULT_PAYROLL_SETTINGS: PayrollSettings = {
   unified_unit_fee: 180000,
   special_student_allowance: 10000,
   base_hourly_wage: 10320,
+  pay_day_type: 'current',
+  default_pay_day: 25,
   grades: DEFAULT_PAYROLL_GRADES,
   tax_rates: DEFAULT_PAYROLL_TAX_RATES,
 };

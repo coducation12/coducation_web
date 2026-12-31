@@ -21,6 +21,7 @@ import {
   Loader2,
   BarChart3,
   Check,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   DEFAULT_PAYROLL_SETTINGS,
@@ -35,6 +36,7 @@ import { PayrollRowSheet } from './PayrollRowSheet';
 import { PayrollExcelModal } from './PayrollExcelModal';
 import { PayslipPreviewModal } from './PayslipPreviewModal';
 import { YearlyPayrollModal } from './YearlyPayrollModal';
+import { FourInsuranceBulkModal } from './FourInsuranceBulkModal';
 
 export function PayrollDashboard() {
   const [selectedYm, setSelectedYm] = useState(() => {
@@ -51,6 +53,7 @@ export function PayrollDashboard() {
 
   // 모달 상태
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isBulkInsuranceOpen, setIsBulkInsuranceOpen] = useState(false);
   const [isYearlyOpen, setIsYearlyOpen] = useState(false);
   const [isExcelOpen, setIsExcelOpen] = useState(false);
   const [selectedRowForTuition, setSelectedRowForTuition] = useState<PayrollDashboardRow | null>(null);
@@ -145,7 +148,7 @@ export function PayrollDashboard() {
           </div>
         </div>
 
-        <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-end gap-1.5 sm:gap-2">
           <Button
             size="sm"
             variant="outline"
@@ -153,8 +156,17 @@ export function PayrollDashboard() {
             className="bg-slate-800/80 hover:bg-slate-700 text-slate-100 border-slate-600 h-8 sm:h-9 px-2 sm:px-3 text-xs gap-1 sm:gap-1.5"
           >
             <Settings2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400 shrink-0" />
-            <span className="truncate">기준표</span>
-            <span className="hidden sm:inline">설정</span>
+            <span className="truncate">급여 설정</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setIsBulkInsuranceOpen(true)}
+            className="bg-slate-800/80 hover:bg-slate-700 text-slate-100 border-slate-600 h-8 sm:h-9 px-2 sm:px-3 text-xs gap-1 sm:gap-1.5"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400 shrink-0" />
+            <span className="truncate">공제 설정</span>
           </Button>
 
           <Button
@@ -500,6 +512,18 @@ export function PayrollDashboard() {
       )}
 
       {/* 모달들 */}
+      <FourInsuranceBulkModal
+        isOpen={isBulkInsuranceOpen}
+        onClose={() => setIsBulkInsuranceOpen(false)}
+        yearMonth={selectedYm}
+        rows={rows}
+        settings={settings}
+        onSaved={(next) => {
+          if (next) setSettings(next);
+          fetchMonthly();
+        }}
+      />
+
       <PayrollSettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}

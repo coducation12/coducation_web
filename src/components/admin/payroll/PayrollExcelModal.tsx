@@ -186,8 +186,8 @@ export function PayrollExcelModal({ isOpen, onClose, defaultYearMonth }: Payroll
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-[95vw] max-w-md bg-[#131d30] border-slate-600/80 text-slate-100 p-0 overflow-hidden shadow-2xl">
-        <DialogHeader className="bg-[#1a2740] px-5 py-4 border-b border-slate-700">
+      <DialogContent className="w-[95vw] max-w-md gap-0 rounded-xl bg-[#131d30] border-slate-600/80 text-slate-100 p-0 overflow-hidden shadow-2xl">
+        <DialogHeader className="bg-[#1a2740] px-4 sm:px-5 py-3.5 pr-10 text-left border-b border-slate-700">
           <DialogTitle className="text-base sm:text-lg font-bold text-slate-100">급여 · 인건비 엑셀 다운로드</DialogTitle>
           <DialogDescription className="text-slate-400 text-xs">
             월별 정산표(담당학생 수납 연동 포함) 또는 연도별 인건비 종합 내역을 다운로드합니다.
@@ -239,7 +239,7 @@ export function PayrollExcelModal({ isOpen, onClose, defaultYearMonth }: Payroll
           </div>
         </div>
 
-        <DialogFooter className="px-5 py-3 bg-[#1a2740] border-t border-slate-700 gap-2">
+        <DialogFooter className="flex-row justify-end px-4 sm:px-5 py-3 bg-[#1a2740] border-t border-slate-700 gap-2 sm:space-x-0">
           <Button variant="ghost" onClick={onClose} className="text-slate-300 hover:bg-slate-800">
             취소
           </Button>

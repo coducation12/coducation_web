@@ -47,15 +47,15 @@ export function PayslipPreviewModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-[96vw] max-w-3xl max-h-[92vh] flex flex-col bg-[#131d30] border-slate-600/80 text-slate-100 p-0 overflow-hidden shadow-2xl">
-        <DialogHeader className="shrink-0 bg-[#1a2740] px-5 py-4 border-b border-slate-700">
-          <DialogTitle className="text-base sm:text-lg font-bold text-slate-100 flex items-center gap-2">
-            <FileImage className="w-5 h-5 text-cyan-400" />
-            {teacherName} {teacherPosition} · {record.year_month} 급여명세서
+      <DialogContent className="w-[96vw] max-w-3xl max-h-[92vh] flex flex-col gap-0 rounded-xl bg-[#131d30] border-slate-600/80 text-slate-100 p-0 overflow-hidden shadow-2xl">
+        <DialogHeader className="shrink-0 bg-[#1a2740] px-4 sm:px-5 py-3.5 pr-10 text-left border-b border-slate-700">
+          <DialogTitle className="text-sm sm:text-lg font-bold text-slate-100 flex items-center gap-2">
+            <FileImage className="w-5 h-5 text-cyan-400 shrink-0" />
+            <span className="truncate">{teacherName} {teacherPosition} · {record.year_month} 급여명세서</span>
           </DialogTitle>
         </DialogHeader>
 
-        <div className="flex-1 overflow-y-auto p-4 flex justify-center bg-[#0c1322]">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 flex justify-center bg-[#0c1322]">
           {dataUrl && (
             <img
               src={dataUrl}
@@ -65,7 +65,7 @@ export function PayslipPreviewModal({
           )}
         </div>
 
-        <DialogFooter className="shrink-0 px-5 py-3 bg-[#1a2740] border-t border-slate-700 gap-2">
+        <DialogFooter className="shrink-0 flex-row justify-end px-4 sm:px-5 py-3 bg-[#1a2740] border-t border-slate-700 gap-2 sm:space-x-0">
           <Button variant="ghost" onClick={onClose} className="text-slate-300 hover:bg-slate-800">
             닫기
           </Button>

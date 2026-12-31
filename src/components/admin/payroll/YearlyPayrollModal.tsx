@@ -67,8 +67,8 @@ export function YearlyPayrollModal({ isOpen, onClose, defaultYear }: YearlyPayro
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-[96vw] max-w-6xl max-h-[90vh] flex flex-col bg-[#131d30] border-slate-600/80 text-slate-100 p-0 overflow-hidden shadow-2xl">
-        <DialogHeader className="shrink-0 bg-[#1a2740] px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-700">
+      <DialogContent className="w-[96vw] max-w-6xl max-h-[90vh] flex flex-col gap-0 rounded-xl bg-[#131d30] border-slate-600/80 text-slate-100 p-0 overflow-hidden shadow-2xl">
+        <DialogHeader className="shrink-0 bg-[#1a2740] px-4 sm:px-5 py-3.5 sm:py-4 text-left border-b border-slate-700">
           <div className="flex flex-wrap items-center justify-between pr-7 gap-2">
             <DialogTitle className="text-sm sm:text-lg font-bold text-slate-100 flex items-center gap-2">
               <BarChart3 className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-400 shrink-0" />

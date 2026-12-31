@@ -8,10 +8,12 @@ import {
   computeTeacherTuitionSnapshot,
   createDefaultTeacherConfig,
   RawStudentForPayroll,
+  resolveDefaultPaidAt,
   resolvePayrollRules,
 } from '@/lib/payroll-calculator';
 import {
   DEFAULT_PAYROLL_SETTINGS,
+  ManualInsuranceAmounts,
   PayrollDashboardRow,
   PayrollMonthlyRecord,
   PayrollSettings,
@@ -60,6 +62,8 @@ function normalizeSettings(raw: any): PayrollSettings {
   if (!raw) return DEFAULT_PAYROLL_SETTINGS;
   const rawSpecial = raw.special_student_allowance ?? raw.tax_rates?.special_student_allowance;
   const rawHourly = raw.base_hourly_wage ?? raw.tax_rates?.base_hourly_wage;
+  const rawPayDayType = raw.pay_day_type ?? raw.tax_rates?.pay_day_type;
+  const rawPayDay = raw.default_pay_day ?? raw.tax_rates?.default_pay_day;
   return {
     id: raw.id || 'default',
     default_base_unit: Number(raw.default_base_unit ?? DEFAULT_PAYROLL_SETTINGS.default_base_unit),
@@ -73,6 +77,11 @@ function normalizeSettings(raw: any): PayrollSettings {
       rawHourly !== undefined && rawHourly !== null && Number(rawHourly) > 0
         ? Number(rawHourly)
         : DEFAULT_PAYROLL_SETTINGS.base_hourly_wage,
+    pay_day_type: rawPayDayType === 'next' ? 'next' : 'current',
+    default_pay_day:
+      rawPayDay !== undefined && rawPayDay !== null
+        ? Number(rawPayDay)
+        : DEFAULT_PAYROLL_SETTINGS.default_pay_day,
     grades: Array.isArray(raw.grades) && raw.grades.length > 0 ? raw.grades : DEFAULT_PAYROLL_SETTINGS.grades,
     tax_rates: {
       ...DEFAULT_PAYROLL_SETTINGS.tax_rates,
@@ -82,12 +91,28 @@ function normalizeSettings(raw: any): PayrollSettings {
   };
 }
 
+const toNullableNum = (v: any): number | null =>
+  v !== undefined && v !== null ? Math.max(0, Math.round(Number(v) || 0)) : null;
+
+function normalizeManualInsurance(raw: any): ManualInsuranceAmounts | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const normalized: ManualInsuranceAmounts = {
+    national_pension: toNullableNum(raw.national_pension),
+    health_insurance: toNullableNum(raw.health_insurance),
+    long_term_care: toNullableNum(raw.long_term_care),
+    employment_insurance: toNullableNum(raw.employment_insurance),
+    employer_total_override: toNullableNum(raw.employer_total_override),
+  };
+  const hasAny = Object.values(normalized).some((v) => v !== null);
+  return hasAny ? normalized : null;
+}
 function parseConfigMeta(rawMemo: any): {
   meta: {
     pay_type?: TeacherPayrollConfig['pay_type'];
     salary_base_mode?: TeacherPayrollConfig['salary_base_mode'];
     weekly_hours?: number;
     hourly_wage_override?: number | null;
+    manual_insurance?: ManualInsuranceAmounts | null;
   } | null;
   plainMemo: string;
 } {
@@ -131,6 +156,7 @@ function normalizeConfig(teacherId: string, raw: any): TeacherPayrollConfig {
       meta?.hourly_wage_override !== undefined && meta?.hourly_wage_override !== null
         ? Number(meta.hourly_wage_override)
         : null,
+    manual_insurance: normalizeManualInsurance(meta?.manual_insurance),
     memo: plainMemo,
     tax_type: isFreelanceEmployerBurden ? 'freelance_33_employer' : raw.tax_type || 'four_insurance',
     base_salary: Number(raw.base_salary || 0),
@@ -310,12 +336,27 @@ export async function getPayrollMonthlyDashboard(yearMonth: string) {
             ? Math.round((Number(prevHb.weekly_hours) / 5) * 10) / 10
             : config.weekly_hours || 0);
 
+        const prevTb = prev.tax_breakdown;
+        const prevManualIns: ManualInsuranceAmounts | null =
+          prevTb && !prevTb.is_freelance_gross_up && prevTb.is_manual_insurance
+            ? normalizeManualInsurance(
+                prevTb.manual_insurance_overrides || {
+                  national_pension: prevTb.national_pension,
+                  health_insurance: prevTb.health_insurance,
+                  long_term_care: prevTb.long_term_care,
+                  employment_insurance: prevTb.employment_insurance,
+                  employer_total_override: prevTb.employer_total_override,
+                }
+              )
+            : config.manual_insurance || null;
+
         config = {
           ...config,
           pay_type: prevPayType,
           grade_id: config.grade_id || prev.grade_snapshot?.grade_id || null,
           salary_base_mode: prevIsHourly ? 'hourly' : config.salary_base_mode || 'fixed',
           weekly_hours: prevDailyHours,
+          manual_insurance: prevManualIns,
           base_salary:
             !prevIsHourly && Number(prev.base_pay) > 0
               ? Number(prev.base_pay)
@@ -463,7 +504,7 @@ export async function getPayrollMonthlyDashboard(yearMonth: string) {
           total_deductions: finalTotalDeductions,
           net_pay: finalNetPay,
           employer_cost: finalEmployerCost,
-          paid_at: saved.paid_at,
+          paid_at: saved.paid_at || resolveDefaultPaidAt(yearMonth, settings) || null,
           memo: saved.memo || '',
           updated_at: saved.updated_at,
         };
@@ -499,6 +540,9 @@ export async function getPayrollMonthlyDashboard(yearMonth: string) {
           })
         );
 
+        const defaultManualInsurance: ManualInsuranceAmounts | null =
+          config.tax_type === 'four_insurance' ? config.manual_insurance || null : null;
+
         const totals = calculatePayrollTotals({
           basePay,
           incentivePay,
@@ -509,6 +553,7 @@ export async function getPayrollMonthlyDashboard(yearMonth: string) {
           taxRates: settings.tax_rates,
           withholdingMode: config.withholding_mode,
           withholdingValue: config.withholding_value,
+          manualInsurance: defaultManualInsurance,
         });
 
         record = {
@@ -532,7 +577,7 @@ export async function getPayrollMonthlyDashboard(yearMonth: string) {
           total_deductions: totals.totalDeductions,
           net_pay: totals.netPay,
           employer_cost: totals.employerCost,
-          paid_at: null,
+          paid_at: resolveDefaultPaidAt(yearMonth, settings) || null,
           memo: '',
         };
       }
@@ -582,6 +627,10 @@ export async function savePayrollSettings(settings: PayrollSettings) {
           ),
           base_hourly_wage: Number(
             settings.base_hourly_wage ?? DEFAULT_PAYROLL_SETTINGS.base_hourly_wage
+          ),
+          pay_day_type: settings.pay_day_type === 'next' ? 'next' : 'current',
+          default_pay_day: Number(
+            settings.default_pay_day ?? DEFAULT_PAYROLL_SETTINGS.default_pay_day
           ),
         },
         updated_at: new Date().toISOString(),
@@ -634,6 +683,7 @@ export async function saveTeacherPayrollConfig(config: TeacherPayrollConfig) {
           config.hourly_wage_override !== null && config.hourly_wage_override !== undefined
             ? Number(config.hourly_wage_override)
             : null,
+        manual_insurance: normalizeManualInsurance(config.manual_insurance),
       },
       text: plainMemo || '',
     });
@@ -734,6 +784,38 @@ export async function saveMonthlyPayrollRecord(record: PayrollMonthlyRecord) {
   } catch (error: any) {
     console.error('saveMonthlyPayrollRecord error:', error);
     return { success: false, error: error.message || '급여 정산 저장에 실패했습니다.' };
+  }
+}
+
+/**
+ * 엑셀형 '4대보험 입력표' 모달 일괄 저장 (단일 호출로 강사 설정 + 당월 정산 기록 동시 반영)
+ */
+export async function saveBulkFourInsuranceRecords(
+  entries: Array<{ config: TeacherPayrollConfig; record: PayrollMonthlyRecord }>
+) {
+  try {
+    const auth = await verifyPayrollManager();
+    if (!auth.ok) return { success: false, error: auth.error };
+    if (!Array.isArray(entries) || entries.length === 0) {
+      return { success: true, count: 0 };
+    }
+
+    const results = await Promise.all(
+      entries.map(async ({ config, record }) => {
+        const [cfgRes, recRes] = await Promise.all([
+          saveTeacherPayrollConfig(config),
+          saveMonthlyPayrollRecord(record),
+        ]);
+        if (!cfgRes.success) throw new Error(cfgRes.error || '설정 저장 실패');
+        if (!recRes.success) throw new Error(recRes.error || '정산 저장 실패');
+        return true;
+      })
+    );
+
+    return { success: true, count: results.length };
+  } catch (error: any) {
+    console.error('saveBulkFourInsuranceRecords error:', error);
+    return { success: false, error: error.message || '4대보험 일괄 저장 중 오류가 발생했습니다.' };
   }
 }
 

@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { UnitInput } from './UnitInput';
 import { PayrollGrade, PayrollSettings } from '@/types/payroll';
 import { savePayrollSettings } from '@/lib/actions/payroll';
@@ -97,7 +98,7 @@ export function PayrollSettingsModal({
       };
       const res = await savePayrollSettings(normalized);
       if (res.success) {
-        toast({ title: '기준표 저장 완료', description: '인센티브 등급표 및 4대보험 요율이 저장되었습니다.' });
+        toast({ title: '급여 설정 저장 완료', description: '기본 단가 및 인센티브 등급표가 저장되었습니다.' });
         onSaved(normalized);
         onClose();
       } else {
@@ -110,22 +111,60 @@ export function PayrollSettingsModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-[96vw] max-w-5xl max-h-[92vh] flex flex-col bg-[#131d30] border-slate-600/80 text-slate-100 p-0 overflow-hidden shadow-2xl">
-        <DialogHeader className="shrink-0 bg-[#1a2740] px-5 py-4 border-b border-slate-700">
+      <DialogContent className="w-[96vw] max-w-5xl max-h-[92vh] flex flex-col gap-0 rounded-xl bg-[#131d30] border-slate-600/80 text-slate-100 p-0 overflow-hidden shadow-2xl">
+        <DialogHeader className="shrink-0 bg-[#1a2740] px-4 sm:px-5 py-3.5 pr-10 text-left border-b border-slate-700">
           <DialogTitle className="text-base sm:text-lg font-bold flex items-center gap-2 text-slate-100">
-            <Settings2 className="w-5 h-5 text-cyan-400" />
-            인센티브 등급표 · 계산 방식 · 4대보험 요율 기준표
+            <Settings2 className="w-5 h-5 text-cyan-400 shrink-0" />
+            급여 설정
           </DialogTitle>
         </DialogHeader>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-3.5 sm:space-y-4">
           {/* 1. 인센티브 기본 계산 방식 & 고정 높이 기준값 입력 바 */}
-          <section className="bg-[#1a263c] border border-slate-700 rounded-xl p-4 sm:p-5 space-y-3.5">
-            <div className="pb-2.5 border-b border-slate-700">
-              <h3 className="text-sm font-bold text-slate-100">1. 인센티브 기본 계산 방식 및 공통 단가</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                수납액 산정 방식과 기본 시급, 초과 기준 인원, 특수학생 추가 수당을 설정하면 모든 강사에게 자동 반영됩니다.
-              </p>
+          <section className="bg-[#1a263c] border border-slate-700 rounded-xl p-3.5 sm:p-5 space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-700">
+              <div>
+                <h3 className="text-sm font-bold text-slate-100">1. 인센티브 기본 계산 방식 및 공통 단가</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  수납액 산정 방식과 기본 시급, 초과 기준 인원, 특수학생 추가 수당, 급여 지급일을 설정합니다.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between sm:justify-start gap-1.5 bg-[#121b2c] border border-slate-700 rounded-lg px-2.5 py-1.5 shrink-0 w-full sm:w-auto">
+                <Label className="text-xs font-semibold text-slate-200 whitespace-nowrap mr-1">급여 지급일</Label>
+                <div className="flex items-center gap-1.5">
+                  <Select
+                    value={draft.pay_day_type === 'next' ? 'next' : 'current'}
+                    onValueChange={(v: 'current' | 'next') => setDraft((p) => ({ ...p, pay_day_type: v }))}
+                  >
+                    <SelectTrigger className="!h-7 w-[72px] bg-[#0e1726] border-slate-600 text-slate-100 text-xs px-2">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-[#162033] border-slate-600 text-slate-100">
+                      <SelectItem value="current" className="text-xs">당월</SelectItem>
+                      <SelectItem value="next" className="text-xs">익월</SelectItem>
+                    </SelectContent>
+                  </Select>
+
+                  <Select
+                    value={String(draft.default_pay_day ?? 25)}
+                    onValueChange={(v) => setDraft((p) => ({ ...p, default_pay_day: Number(v) }))}
+                  >
+                    <SelectTrigger className="!h-7 w-[82px] bg-[#0e1726] border-slate-600 text-cyan-300 font-bold text-xs px-2">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-[#162033] border-slate-600 text-slate-100 max-h-64">
+                      <SelectItem value="0" className="text-xs">미지정</SelectItem>
+                      {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                        <SelectItem key={d} value={String(d)} className="text-xs">
+                          {d}일
+                        </SelectItem>
+                      ))}
+                      <SelectItem value="99" className="text-xs">말일</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -234,8 +273,8 @@ export function PayrollSettingsModal({
           </section>
 
           {/* 2. 등급별 인센티브 기준표 (2~3열 그리드, 등급명 + 단일 비율%) */}
-          <section className="bg-[#1a263c] border border-slate-700 rounded-xl p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-700">
+          <section className="bg-[#1a263c] border border-slate-700 rounded-xl p-3.5 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-700">
               <div>
                 <h3 className="text-sm font-bold text-slate-100">2. 등급별 인센티브 기준표</h3>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -289,48 +328,9 @@ export function PayrollSettingsModal({
               ))}
             </div>
           </section>
-
-          {/* 3. 4대보험 & 프리랜서 요율 설정 */}
-          <section className="bg-[#1a263c] border border-slate-700 rounded-xl p-4 sm:p-5 space-y-3">
-            <h3 className="text-sm font-bold text-slate-100 pb-2 border-b border-slate-700">
-              3. 4대보험 및 원천징수 법정 요율 (%)
-            </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {[
-                { key: 'national_pension', label: '국민연금 (근로자 %)' },
-                { key: 'health_insurance', label: '건강보험 (근로자 %)' },
-                { key: 'long_term_care', label: '장기요양 (건보료의 %)' },
-                { key: 'employment_insurance', label: '고용보험 (근로자 %)' },
-                { key: 'employer_accident', label: '산재보험 (사업주 %)' },
-                { key: 'freelance_tax', label: '프리랜서 원천징수 (%)' },
-              ].map((item) => (
-                <div key={item.key} className="bg-[#121b2c] border border-slate-700 rounded-lg p-2.5 space-y-1">
-                  <Label className="text-[11px] text-slate-300 block truncate" title={item.label}>
-                    {item.label}
-                  </Label>
-                  <UnitInput
-                    unit="%"
-                    step="0.005"
-                    value={(draft.tax_rates as any)[item.key] ?? 0}
-                    onChange={(e) =>
-                      setDraft((p) => ({
-                        ...p,
-                        tax_rates: {
-                          ...p.tax_rates,
-                          [item.key]: Number(e.target.value) || 0,
-                        },
-                      }))
-                    }
-                    wrapperClassName="w-full"
-                    className="h-8 text-xs"
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
         </div>
 
-        <DialogFooter className="shrink-0 px-5 py-3 bg-[#1a2740] border-t border-slate-700 gap-2">
+        <DialogFooter className="shrink-0 flex-row justify-end px-4 sm:px-5 py-3 bg-[#1a2740] border-t border-slate-700 gap-2 sm:space-x-0">
           <Button variant="ghost" onClick={onClose} className="text-slate-300 hover:bg-slate-800">
             취소
           </Button>
@@ -340,7 +340,7 @@ export function PayrollSettingsModal({
             className="bg-cyan-600 hover:bg-cyan-500 text-white font-bold gap-2"
           >
             <Save className="w-4 h-4" />
-            {saving ? '저장 중...' : '기준표 저장'}
+            {saving ? '저장 중...' : '저장'}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -6,6 +6,7 @@ import {
   DEFAULT_PAYROLL_SETTINGS,
   GradeSnapshot,
   HourlySalaryBreakdown,
+  ManualInsuranceAmounts,
   PayrollGrade,
   PayrollSettings,
   PayrollTaxRates,
@@ -27,6 +28,24 @@ export const floorTo10 = (amount: number): number => {
 export const roundUnit = (val: number): number => {
   return Math.round(val * 100) / 100;
 };
+
+/**
+ * 급여 설정의 기본 지급일(당월/익월 + 1~31일 또는 말일[99])로부터 YYYY-MM-DD 날짜 문자열 생성
+ */
+export function resolveDefaultPaidAt(
+  yearMonth: string,
+  settings?: Pick<PayrollSettings, 'default_pay_day' | 'pay_day_type'> | null
+): string {
+  const day = Number(settings?.default_pay_day ?? 0);
+  if (!day || day <= 0 || !/^\d{4}-\d{2}$/.test(yearMonth)) return '';
+  const [y, m] = yearMonth.split('-').map(Number);
+  const target = settings?.pay_day_type === 'next' ? new Date(y, m, 1) : new Date(y, m - 1, 1);
+  const ty = target.getFullYear();
+  const tm = target.getMonth() + 1;
+  const lastDay = new Date(ty, tm, 0).getDate();
+  const actualDay = day >= 99 ? lastDay : Math.min(day, lastDay);
+  return `${ty}-${String(tm).padStart(2, '0')}-${String(actualDay).padStart(2, '0')}`;
+}
 
 /**
  * 입사일 기준 근속 만 연수 계산 (예: 0 = 1년차, 1 = 2년차)
@@ -70,6 +89,7 @@ export function createDefaultTeacherConfig(teacherId: string): TeacherPayrollCon
     salary_base_mode: 'fixed',
     weekly_hours: 0,
     hourly_wage_override: null,
+    manual_insurance: null,
     hire_date: null,
     grade_id: null,
     base_salary: 0,
@@ -504,16 +524,91 @@ export interface CalculateTaxesParams {
   taxRates: PayrollTaxRates;
   withholdingMode: WithholdingMode;
   withholdingValue: number;
+  manualInsurance?: ManualInsuranceAmounts | null;
 }
 
 /**
- * 4대보험 · 원천징수(금액 또는 %) · 프리랜서 3.3% · 사업주 부담분 자동 계산
+ * 첫 고지서 수령 전 신규 입사자용: 과세 급여 × 기준표 요율(%) 기반 4대보험 예상치 계산
+ */
+export function estimateInsuranceByRates(
+  taxablePay: number,
+  taxRates: PayrollTaxRates = DEFAULT_PAYROLL_SETTINGS.tax_rates
+): ManualInsuranceAmounts {
+  const safeTaxable = Math.max(0, Math.round(Number(taxablePay) || 0));
+  const np = floorTo10(safeTaxable * ((taxRates.national_pension ?? 4.5) / 100));
+  const hi = floorTo10(safeTaxable * ((taxRates.health_insurance ?? 3.545) / 100));
+  const ltc = floorTo10(hi * ((taxRates.long_term_care ?? 12.95) / 100));
+  const ei = floorTo10(safeTaxable * ((taxRates.employment_insurance ?? 0.9) / 100));
+  return {
+    national_pension: np,
+    health_insurance: hi,
+    long_term_care: ltc,
+    employment_insurance: ei,
+    employer_total_override: null,
+  };
+}
+
+/**
+ * 근로자 4대보험 고지 입력액 기준 사업주(학원) 부담분 자동 연동 계산
+ * - 국민연금·건강보험·장기요양: 근로자 고지액과 1:1 동일
+ * - 고용보험(사업주) 및 산재보험: 근로자 고용보험료에서 역산된 보수월액 기준 산출
+ */
+export function computeEmployerInsuranceFromWorker(
+  ins: {
+    national_pension?: number | null;
+    health_insurance?: number | null;
+    long_term_care?: number | null;
+    employment_insurance?: number | null;
+  },
+  taxRates: PayrollTaxRates = DEFAULT_PAYROLL_SETTINGS.tax_rates
+) {
+  const np = Math.max(0, Math.round(Number(ins.national_pension) || 0));
+  const hi = Math.max(0, Math.round(Number(ins.health_insurance) || 0));
+  const ltc = Math.max(0, Math.round(Number(ins.long_term_care) || 0));
+  const ei = Math.max(0, Math.round(Number(ins.employment_insurance) || 0));
+
+  const workerEiRate = Number(taxRates.employment_insurance ?? 0.9);
+  const accRate = Number(taxRates.employer_accident ?? 0.7);
+  // 근로자 고용보험 또는 국민연금/건보 고지액으로부터 기준 보수월액 추정
+  const impliedBase =
+    ei > 0 && workerEiRate > 0
+      ? ei / (workerEiRate / 100)
+      : hi > 0 && (taxRates.health_insurance ?? 3.545) > 0
+        ? hi / ((taxRates.health_insurance ?? 3.545) / 100)
+        : 0;
+
+  const empNp = np;
+  const empHi = hi;
+  const empLtc = ltc;
+  const empEi = impliedBase > 0 ? floorTo10(impliedBase * ((workerEiRate + 0.25) / 100)) : 0;
+  const empAcc = impliedBase > 0 ? floorTo10(impliedBase * (accRate / 100)) : 0;
+
+  return {
+    employer_national_pension: empNp,
+    employer_health_insurance: empHi,
+    employer_long_term_care: empLtc,
+    employer_employment_insurance: empEi,
+    employer_accident_insurance: empAcc,
+    auto_employer_total: empNp + empHi + empLtc + empEi + empAcc,
+  };
+}
+
+/**
+ * 4대보험(공단 고지액 직접 입력 또는 요율 계산) · 원천징수(금액 또는 %) · 프리랜서 3.3% · 사업주 부담분 계산
  */
 export function calculateTaxes(params: CalculateTaxesParams): {
   taxBreakdown: TaxBreakdown;
   taxDeductionTotal: number;
 } {
-  const { grossPay, taxFreePay, taxType, taxRates, withholdingMode, withholdingValue } = params;
+  const {
+    grossPay,
+    taxFreePay,
+    taxType,
+    taxRates,
+    withholdingMode,
+    withholdingValue,
+    manualInsurance,
+  } = params;
   const safeGross = Math.max(0, Math.round(grossPay));
   const safeTaxFree = Math.min(safeGross, Math.max(0, Math.round(taxFreePay)));
   const taxablePay = Math.max(0, safeGross - safeTaxFree);
@@ -537,7 +632,7 @@ export function calculateTaxes(params: CalculateTaxesParams): {
     employer_total: 0,
   };
 
-  if (taxType === 'none' || safeGross === 0) {
+  if (taxType === 'none' || (safeGross === 0 && !manualInsurance)) {
     return { taxBreakdown: breakdown, taxDeductionTotal: 0 };
   }
 
@@ -586,30 +681,91 @@ export function calculateTaxes(params: CalculateTaxesParams): {
   }
 
   // four_insurance (근로소득자)
-  const np = floorTo10(taxablePay * ((taxRates.national_pension ?? 4.5) / 100));
-  const hi = floorTo10(taxablePay * ((taxRates.health_insurance ?? 3.545) / 100));
-  const ltc = floorTo10(hi * ((taxRates.long_term_care ?? 12.95) / 100));
-  const ei = floorTo10(taxablePay * ((taxRates.employment_insurance ?? 0.9) / 100));
+  // 기본값은 기준표 요율(%)로 자동 산출하고, 사용자가 직접 입력(override)한 항목은 입력 금액을 우선 적용
+  const rateEst = estimateInsuranceByRates(taxablePay, taxRates);
+  const hasNp =
+    manualInsurance?.national_pension !== null && manualInsurance?.national_pension !== undefined;
+  const hasHi =
+    manualInsurance?.health_insurance !== null && manualInsurance?.health_insurance !== undefined;
+  const hasLtc =
+    manualInsurance?.long_term_care !== null && manualInsurance?.long_term_care !== undefined;
+  const hasEi =
+    manualInsurance?.employment_insurance !== null &&
+    manualInsurance?.employment_insurance !== undefined;
+  const hasEmpOverride =
+    manualInsurance?.employer_total_override !== null &&
+    manualInsurance?.employer_total_override !== undefined;
+  const anyManual = hasNp || hasHi || hasLtc || hasEi || hasEmpOverride;
 
-  // 월급제 원천징수(소득세): 비율(%) 또는 고정 금액(원)
+  const np = hasNp
+    ? Math.max(0, Math.round(Number(manualInsurance!.national_pension) || 0))
+    : Number(rateEst.national_pension || 0);
+  const hi = hasHi
+    ? Math.max(0, Math.round(Number(manualInsurance!.health_insurance) || 0))
+    : Number(rateEst.health_insurance || 0);
+  const ltc = hasLtc
+    ? Math.max(0, Math.round(Number(manualInsurance!.long_term_care) || 0))
+    : floorTo10(hi * ((taxRates.long_term_care ?? 12.95) / 100));
+  const ei = hasEi
+    ? Math.max(0, Math.round(Number(manualInsurance!.employment_insurance) || 0))
+    : Number(rateEst.employment_insurance || 0);
+
+  let empNp = np;
+  let empHi = hi;
+  let empLtc = ltc;
+  let empEi = 0;
+  let empAcc = 0;
+  let autoEmployerTotal = 0;
+
+  if (hasNp || hasHi || hasLtc || hasEi) {
+    const empAuto = computeEmployerInsuranceFromWorker(
+      { national_pension: np, health_insurance: hi, long_term_care: ltc, employment_insurance: ei },
+      taxRates
+    );
+    empNp = empAuto.employer_national_pension;
+    empHi = empAuto.employer_health_insurance;
+    empLtc = empAuto.employer_long_term_care;
+    empEi = empAuto.employer_employment_insurance;
+    empAcc = empAuto.employer_accident_insurance;
+    autoEmployerTotal = empAuto.auto_employer_total;
+  } else {
+    empEi = floorTo10(taxablePay * (((taxRates.employment_insurance ?? 0.9) + 0.25) / 100));
+    empAcc = floorTo10(taxablePay * ((taxRates.employer_accident ?? 0.7) / 100));
+    autoEmployerTotal = empNp + empHi + empLtc + empEi + empAcc;
+  }
+
+  const employerTotal = hasEmpOverride
+    ? Math.max(0, Math.round(Number(manualInsurance!.employer_total_override) || 0))
+    : autoEmployerTotal;
+
+  if (anyManual) {
+    breakdown.is_manual_insurance = true;
+    breakdown.manual_insurance_overrides = {
+      national_pension: hasNp ? np : null,
+      health_insurance: hasHi ? hi : null,
+      long_term_care: hasLtc ? ltc : null,
+      employment_insurance: hasEi ? ei : null,
+      employer_total_override: hasEmpOverride ? employerTotal : null,
+    };
+  }
+  breakdown.employer_total_override = hasEmpOverride ? employerTotal : null;
+
+  // 월급제 원천징수(소득세): 고정 금액(원) 또는 비율(%, 개별 비율 미입력 시 기준표 income_tax_rate 기본 적용)
   let incomeTax = 0;
   let localIncomeTax = 0;
-  if (withholdingValue > 0) {
-    if (withholdingMode === 'amount') {
+  if (withholdingMode === 'amount') {
+    if (withholdingValue > 0) {
       incomeTax = Math.round(withholdingValue);
       localIncomeTax = floorTo10(incomeTax * 0.1);
-    } else {
-      incomeTax = floorTo10(taxablePay * (withholdingValue / 100));
+    }
+  } else {
+    const effectivePct =
+      withholdingValue > 0 ? withholdingValue : Number(taxRates.income_tax_rate || 0);
+    if (effectivePct > 0) {
+      incomeTax = floorTo10(taxablePay * (effectivePct / 100));
       localIncomeTax = floorTo10(incomeTax * 0.1);
     }
   }
-
-  // 사업주 부담 4대보험 + 산재보험
-  const empNp = np;
-  const empHi = hi;
-  const empLtc = ltc;
-  const empEi = floorTo10(taxablePay * (((taxRates.employment_insurance ?? 0.9) + 0.25) / 100));
-  const empAcc = floorTo10(taxablePay * ((taxRates.employer_accident ?? 0.7) / 100));
 
   breakdown.national_pension = np;
   breakdown.health_insurance = hi;
@@ -622,7 +778,7 @@ export function calculateTaxes(params: CalculateTaxesParams): {
   breakdown.employer_long_term_care = empLtc;
   breakdown.employer_employment_insurance = empEi;
   breakdown.employer_accident_insurance = empAcc;
-  breakdown.employer_total = empNp + empHi + empLtc + empEi + empAcc;
+  breakdown.employer_total = employerTotal;
 
   const taxDeductionTotal = np + hi + ltc + ei + incomeTax + localIncomeTax;
   return { taxBreakdown: breakdown, taxDeductionTotal };
@@ -641,6 +797,7 @@ export function calculatePayrollTotals(params: {
   taxRates: PayrollTaxRates;
   withholdingMode: WithholdingMode;
   withholdingValue: number;
+  manualInsurance?: ManualInsuranceAmounts | null;
 }) {
   const allowancesSum = (params.extraAllowances || []).reduce((s, item) => s + (Number(item.amount) || 0), 0);
   const taxFreePay = (params.extraAllowances || [])
@@ -664,6 +821,7 @@ export function calculatePayrollTotals(params: {
     taxRates: params.taxRates,
     withholdingMode: params.withholdingMode,
     withholdingValue: Number(params.withholdingValue) || 0,
+    manualInsurance: params.manualInsurance,
   });
 
   // 프리랜서 3.3% 학원 부담(Gross-up)인 경우 세전 신고총액에 학원 부담 역산 세액이 가산되어 실수령액이 contractGross로 고정됨

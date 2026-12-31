@@ -12,6 +12,7 @@ import {
   CalcMode,
   DEDUCTION_PRESETS,
   DeductionItem,
+  ManualInsuranceAmounts,
   PayrollDashboardRow,
   PayrollMonthlyRecord,
   PayrollSettings,
@@ -30,11 +31,51 @@ import {
   formatHourlyFormulaText,
   formatIncentiveFormulaText,
   formatSpecialFormulaText,
+  resolveDefaultPaidAt,
 } from '@/lib/payroll-calculator';
 import { saveMonthlyPayrollRecord, saveTeacherPayrollConfig } from '@/lib/actions/payroll';
 import { useToast } from '@/hooks/use-toast';
 import { Plus, Trash2, RefreshCw, Save } from 'lucide-react';
 import { UnitInput } from './UnitInput';
+
+function extractInitialManualInsurance(r: PayrollDashboardRow): ManualInsuranceAmounts {
+  const tb = r.record.tax_breakdown;
+  if (tb && !tb.is_freelance_gross_up && tb.is_manual_insurance) {
+    const ov = tb.manual_insurance_overrides;
+    if (ov) {
+      return {
+        national_pension: ov.national_pension ?? null,
+        health_insurance: ov.health_insurance ?? null,
+        long_term_care: ov.long_term_care ?? null,
+        employment_insurance: ov.employment_insurance ?? null,
+        employer_total_override: ov.employer_total_override ?? tb.employer_total_override ?? null,
+      };
+    }
+    return {
+      national_pension: Number(tb.national_pension || 0),
+      health_insurance: Number(tb.health_insurance || 0),
+      long_term_care: Number(tb.long_term_care || 0),
+      employment_insurance: Number(tb.employment_insurance || 0),
+      employer_total_override: tb.employer_total_override ?? null,
+    };
+  }
+  if (r.config.manual_insurance) {
+    return {
+      national_pension: r.config.manual_insurance.national_pension ?? null,
+      health_insurance: r.config.manual_insurance.health_insurance ?? null,
+      long_term_care: r.config.manual_insurance.long_term_care ?? null,
+      employment_insurance: r.config.manual_insurance.employment_insurance ?? null,
+      employer_total_override: r.config.manual_insurance.employer_total_override ?? null,
+    };
+  }
+  return {
+    national_pension: null,
+    health_insurance: null,
+    long_term_care: null,
+    employment_insurance: null,
+    employer_total_override: null,
+  };
+}
 
 interface PayrollRowSheetProps {
   row: PayrollDashboardRow;
@@ -119,7 +160,12 @@ export function PayrollRowSheet({
   const [withholdingValue, setWithholdingValue] = useState<number>(
     record.withholding_value ?? row.config.withholding_value ?? 0
   );
-  const [paidAt, setPaidAt] = useState<string>(record.paid_at || '');
+  const [manualInsurance, setManualInsurance] = useState<ManualInsuranceAmounts>(() =>
+    extractInitialManualInsurance(row)
+  );
+  const [paidAt, setPaidAt] = useState<string>(
+    record.paid_at || resolveDefaultPaidAt(yearMonth, settings)
+  );
   const [memo, setMemo] = useState<string>(record.memo || '');
   const [tuitionSnap, setTuitionSnap] = useState(
     record.id ? record.tuition_snapshot || row.liveTuition : row.liveTuition
@@ -176,10 +222,17 @@ export function PayrollRowSheet({
     setExtraDeductions(JSON.parse(JSON.stringify(row.record.extra_deductions || [])));
     setWithholdingMode(row.record.withholding_mode || row.config.withholding_mode || 'percent');
     setWithholdingValue(row.record.withholding_value ?? row.config.withholding_value ?? 0);
-    setPaidAt(row.record.paid_at || '');
+    setManualInsurance(extractInitialManualInsurance(row));
+    setPaidAt(row.record.paid_at || resolveDefaultPaidAt(yearMonth, settings));
     setMemo(row.record.memo || '');
     setTuitionSnap(row.record.id ? row.record.tuition_snapshot || row.liveTuition : row.liveTuition);
-  }, [row]);
+  }, [row, yearMonth]);
+
+  useEffect(() => {
+    if (!row.record.paid_at) {
+      setPaidAt(resolveDefaultPaidAt(yearMonth, settings));
+    }
+  }, [row.record.paid_at, yearMonth, settings.default_pay_day, settings.pay_day_type]);
 
   const yearsOfService = useMemo(() => calculateYearsOfService(hireDate || null, yearMonth), [hireDate, yearMonth]);
   const selectedGrade = useMemo(() => settings.grades.find((g) => g.id === gradeId) || null, [settings.grades, gradeId]);
@@ -260,6 +313,7 @@ export function PayrollRowSheet({
       taxRates: settings.tax_rates,
       withholdingMode,
       withholdingValue,
+      manualInsurance: taxType === 'four_insurance' ? manualInsurance : null,
     });
   }, [
     basePay,
@@ -271,6 +325,7 @@ export function PayrollRowSheet({
     settings.tax_rates,
     withholdingMode,
     withholdingValue,
+    manualInsurance,
   ]);
 
   const recalcIncentive = (
@@ -368,6 +423,7 @@ export function PayrollRowSheet({
       hourlyWageOverride !== null && hourlyWageOverride !== (settings.base_hourly_wage ?? 10320)
         ? hourlyWageOverride
         : null,
+    manual_insurance: taxType === 'four_insurance' ? manualInsurance : null,
     hire_date: hireDate || null,
     grade_id: gradeId || null,
     base_salary:
@@ -488,13 +544,13 @@ export function PayrollRowSheet({
 
           {/* 1행: 입사일 / 지급 방식 / 등급 / 세금·4대보험 (모바일 2열 · PC 4열 균등 크기) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 pt-1">
-            <div className="space-y-1">
-              <Label className="text-[11px] font-medium text-slate-300">입사일</Label>
+            <div className="space-y-1 min-w-0">
+              <Label className="text-[11px] font-medium text-slate-300 block truncate">입사일</Label>
               <Input
                 type="date"
                 value={hireDate}
                 onChange={(e) => setHireDate(e.target.value)}
-                className={`${inputCls} w-full text-xs`}
+                className={`${inputCls} w-full min-w-0 px-2 sm:px-3 text-xs`}
               />
             </div>
 
@@ -588,8 +644,8 @@ export function PayrollRowSheet({
 
             {payType === 'freelance_ratio' && (
               <div className="space-y-1">
-                <Label className="text-[11px] font-medium text-slate-300">
-                  적용 비율 <span className="text-slate-400">· 기준표 자동 반영</span>
+                <Label className="text-[11px] font-medium text-slate-300 block truncate">
+                  적용 비율 <span className="hidden sm:inline text-slate-400">· 기준표 자동 반영</span>
                 </Label>
                 <UnitInput
                   unit="%"
@@ -609,7 +665,7 @@ export function PayrollRowSheet({
             {isHourlyBase && (
               <>
                 <div className="space-y-1">
-                  <Label className="text-[11px] font-medium text-slate-300">적용 시급</Label>
+                  <Label className="text-[11px] font-medium text-slate-300 block truncate">적용 시급</Label>
                   <UnitInput
                     unit="원"
                     value={effectiveHourlyWage}
@@ -623,7 +679,9 @@ export function PayrollRowSheet({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-[11px] font-medium text-sky-300">1일 근무시간 (주 5일)</Label>
+                  <Label className="text-[11px] font-medium text-sky-300 block truncate">
+                    1일 근무시간 <span className="hidden sm:inline">(주 5일)</span>
+                  </Label>
                   <UnitInput
                     unit="시간"
                     step="0.5"
@@ -659,15 +717,15 @@ export function PayrollRowSheet({
               {/* 1. 월 기본급 (월급 / 월급(시급) / 월급+인센티브) */}
               {(payType === 'salary_fixed' || payType === 'salary_hourly' || payType === 'salary_incentive') && (
                 <div className="py-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <Label className="font-semibold text-slate-200">월 기본급</Label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 sm:gap-2">
+                      <Label className="font-semibold text-slate-200 whitespace-nowrap">월 기본급</Label>
                       {payType === 'salary_incentive' && (
                         <div className="flex bg-[#0e1726] border border-slate-600 rounded p-0.5 text-[11px]">
                           <button
                             type="button"
                             onClick={() => handleSalaryBaseModeChange('fixed')}
-                            className={`px-2 py-0.5 rounded font-semibold ${
+                            className={`px-1.5 sm:px-2 py-0.5 rounded font-semibold whitespace-nowrap ${
                               salaryBaseMode === 'fixed' ? 'bg-sky-600 text-white' : 'text-slate-400'
                             }`}
                           >
@@ -676,7 +734,7 @@ export function PayrollRowSheet({
                           <button
                             type="button"
                             onClick={() => handleSalaryBaseModeChange('hourly')}
-                            className={`px-2 py-0.5 rounded font-semibold ${
+                            className={`px-1.5 sm:px-2 py-0.5 rounded font-semibold whitespace-nowrap ${
                               salaryBaseMode === 'hourly' ? 'bg-sky-600 text-white' : 'text-slate-400'
                             }`}
                           >
@@ -689,7 +747,7 @@ export function PayrollRowSheet({
                       unit="원"
                       value={basePay || ''}
                       onChange={(e) => setBasePay(Number(e.target.value) || 0)}
-                      wrapperClassName="w-32 sm:w-40 shrink-0"
+                      wrapperClassName="w-28 sm:w-40 ml-auto shrink-0"
                       className="h-8 text-xs sm:text-sm"
                     />
                   </div>
@@ -927,67 +985,37 @@ export function PayrollRowSheet({
             </div>
 
             {taxType === 'four_insurance' && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-2 text-xs bg-[#121b2c] border border-slate-700 rounded-lg p-3">
+              <div className="space-y-2.5">
+                {/* 4대보험 & 원천징수: '공제 설정' 모달에서 설정·입력된 값을 읽기 전용으로 표시 */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-x-4 sm:gap-y-2 text-xs bg-[#121b2c] border border-slate-700 rounded-lg p-3">
                   <div className="flex justify-between">
-                    <span className="text-slate-300">국민연금 ({settings.tax_rates.national_pension}%)</span>
-                    <span className="font-mono font-semibold text-rose-300">-{tb.national_pension.toLocaleString()}</span>
+                    <span className="text-slate-300">국민연금</span>
+                    <span className="font-mono font-semibold text-rose-300">-{tb.national_pension.toLocaleString()}원</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-300">건강보험 ({settings.tax_rates.health_insurance}%)</span>
-                    <span className="font-mono font-semibold text-rose-300">-{tb.health_insurance.toLocaleString()}</span>
+                    <span className="text-slate-300">건강보험</span>
+                    <span className="font-mono font-semibold text-rose-300">-{tb.health_insurance.toLocaleString()}원</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-300">장기요양 ({settings.tax_rates.long_term_care}%)</span>
-                    <span className="font-mono font-semibold text-rose-300">-{tb.long_term_care.toLocaleString()}</span>
+                    <span className="text-slate-300">장기요양</span>
+                    <span className="font-mono font-semibold text-rose-300">-{tb.long_term_care.toLocaleString()}원</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-300">고용보험 ({settings.tax_rates.employment_insurance}%)</span>
-                    <span className="font-mono font-semibold text-rose-300">-{tb.employment_insurance.toLocaleString()}</span>
+                    <span className="text-slate-300">고용보험</span>
+                    <span className="font-mono font-semibold text-rose-300">-{tb.employment_insurance.toLocaleString()}원</span>
+                  </div>
+                  <div className="flex justify-between pt-1.5 border-t border-slate-700/70">
+                    <span className="text-slate-300">근로소득세</span>
+                    <span className="font-mono font-semibold text-rose-300">-{tb.income_tax.toLocaleString()}원</span>
+                  </div>
+                  <div className="flex justify-between sm:pt-1.5 sm:border-t sm:border-slate-700/70">
+                    <span className="text-slate-300">지방소득세 (10%)</span>
+                    <span className="font-mono font-semibold text-rose-300">-{tb.local_income_tax.toLocaleString()}원</span>
                   </div>
                 </div>
 
-                {/* 월급제 원천징수 (% / 금액 전환) */}
-                <div className="bg-[#121b2c] border border-slate-700 rounded-lg p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-200">원천징수 (근로소득세 + 지방세 10%)</span>
-                    <div className="flex bg-[#0e1726] border border-slate-600 rounded p-0.5 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => setWithholdingMode('percent')}
-                        className={`px-2 py-0.5 rounded font-semibold ${
-                          withholdingMode === 'percent' ? 'bg-sky-600 text-white' : 'text-slate-400'
-                        }`}
-                      >
-                        비율(%)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setWithholdingMode('amount')}
-                        className={`px-2 py-0.5 rounded font-semibold ${
-                          withholdingMode === 'amount' ? 'bg-sky-600 text-white' : 'text-slate-400'
-                        }`}
-                      >
-                        금액(원)
-                      </button>
-                    </div>
-                  </div>
-                  <UnitInput
-                    unit={withholdingMode === 'percent' ? '%' : '원'}
-                    step={withholdingMode === 'percent' ? '0.1' : '1000'}
-                    value={withholdingValue || ''}
-                    onChange={(e) => setWithholdingValue(Number(e.target.value) || 0)}
-                    placeholder={withholdingMode === 'percent' ? '2.5' : '45000'}
-                    wrapperClassName="w-full"
-                    className="h-8 text-xs"
-                  />
-                  <div className="flex justify-between text-[11px] text-slate-400">
-                    <span>소득세: -{tb.income_tax.toLocaleString()}원</span>
-                    <span>지방소득세: -{tb.local_income_tax.toLocaleString()}원</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between text-xs bg-blue-950/40 border border-blue-500/25 rounded-lg px-3 py-2">
+                {/* 사업주(학원) 부담 합계: 읽기 전용 */}
+                <div className="flex flex-wrap items-center justify-between gap-1 text-xs bg-blue-950/40 border border-blue-500/25 rounded-lg px-3 py-2">
                   <span className="text-blue-200">사업주(학원) 4대보험·산재 부담</span>
                   <span className="font-mono font-bold text-blue-200">
                     +{tb.employer_total.toLocaleString()}원 (총 인건비 {computed.employerCost.toLocaleString()}원)
@@ -998,7 +1026,7 @@ export function PayrollRowSheet({
 
             {(taxType === 'freelance_33' || taxType === 'freelance_33_employer') && (
               <div className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-2 text-xs bg-[#121b2c] border border-slate-700 rounded-lg p-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-x-4 text-xs bg-[#121b2c] border border-slate-700 rounded-lg p-3">
                   <div className="flex justify-between">
                     <span className="text-slate-300">사업소득세 (3.0%)</span>
                     <span className="font-mono font-semibold text-rose-300">-{tb.freelance_income_tax.toLocaleString()}원</span>
@@ -1009,7 +1037,7 @@ export function PayrollRowSheet({
                   </div>
                 </div>
                 {taxType === 'freelance_33_employer' && (
-                  <div className="flex items-center justify-between text-xs bg-blue-950/40 border border-blue-500/25 rounded-lg px-3 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs bg-blue-950/40 border border-blue-500/25 rounded-lg px-3 py-2">
                     <span className="text-blue-200">학원 부담 원천세 (세전 가산 후 공제 → 실수령액 보장)</span>
                     <span className="font-mono font-bold text-blue-200">
                       총 인건비 {computed.employerCost.toLocaleString()}원
@@ -1041,7 +1069,10 @@ export function PayrollRowSheet({
               {extraDeductions.map((d, idx) => {
                 const isCustom = !DEDUCTION_PRESETS.includes(d.label as any) || d.label === '직접 입력';
                 return (
-                  <div key={d.id || idx} className="flex items-center gap-1.5 bg-[#121b2c] p-1.5 rounded-lg border border-slate-700">
+                  <div
+                    key={d.id || idx}
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 bg-[#121b2c] p-1.5 rounded-lg border border-slate-700"
+                  >
                     <Select
                       value={isCustom ? '직접 입력' : d.label}
                       onValueChange={(val) =>
@@ -1068,7 +1099,7 @@ export function PayrollRowSheet({
                             prev.map((item, i) => (i === idx ? { ...item, label: e.target.value } : item))
                           )
                         }
-                        className={`${inputCls} flex-1 text-xs`}
+                        className={`${inputCls} flex-1 min-w-[72px] text-xs`}
                       />
                     )}
                     <UnitInput
@@ -1099,13 +1130,13 @@ export function PayrollRowSheet({
 
             {/* 지급일 & 비고 */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-700/60">
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <Label className="text-[11px] font-medium text-slate-300">실제 지급일</Label>
                 <Input
                   type="date"
                   value={paidAt}
                   onChange={(e) => setPaidAt(e.target.value)}
-                  className={`${inputCls} text-xs`}
+                  className={`${inputCls} w-full min-w-0 px-2 sm:px-3 text-xs`}
                 />
               </div>
               <div className="sm:col-span-2 space-y-1">

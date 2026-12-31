@@ -32,11 +32,11 @@ export function TeacherTuitionDetailModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-[96vw] max-w-4xl max-h-[90vh] flex flex-col bg-[#131d30] border-slate-600/80 text-slate-100 p-0 overflow-hidden shadow-2xl">
-        <DialogHeader className="shrink-0 bg-[#1a2740] px-5 py-4 border-b border-slate-700">
-          <DialogTitle className="text-base sm:text-lg font-bold text-slate-100 flex items-center gap-2">
-            <Users className="w-5 h-5 text-cyan-400" />
-            <span>
+      <DialogContent className="w-[96vw] max-w-4xl max-h-[90vh] flex flex-col gap-0 rounded-xl bg-[#131d30] border-slate-600/80 text-slate-100 p-0 overflow-hidden shadow-2xl">
+        <DialogHeader className="shrink-0 bg-[#1a2740] px-4 sm:px-5 py-3.5 pr-10 text-left border-b border-slate-700">
+          <DialogTitle className="text-sm sm:text-lg font-bold text-slate-100 flex items-center gap-2">
+            <Users className="w-5 h-5 text-cyan-400 shrink-0" />
+            <span className="truncate">
               {teacherName} {teacherPosition} · {yearMonth} 담당학생 수납 내역
             </span>
           </DialogTitle>
